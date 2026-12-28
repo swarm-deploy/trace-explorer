@@ -82,7 +82,7 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return fmt.Errorf("listen MCP: %w", err)
 		}
-		defer web.Close()
+		defer func() { _ = web.Close() }()
 		httpServer := &http.Server{
 			Handler: mcpserver.Handler(service), ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second,

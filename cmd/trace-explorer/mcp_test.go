@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +30,7 @@ func address(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().String()
 }
 
@@ -79,7 +80,7 @@ func TestMCPConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer occupied.Close()
+	defer func() { _ = occupied.Close() }()
 	for _, block := range []string{"", "mcp: {enabled: false, address: '" + occupied.Addr().String() + "'}"} {
 		cfg := configFor(t, source.URL, block)
 		if cfg.MCP.Enabled {
@@ -228,6 +229,31 @@ func TestMCPTransport(t *testing.T) {
 	canon, _ := json.Marshal(expected)
 	if small != string(canon) || len(small) > 900 {
 		t.Fatal(small, string(canon))
+	}
+	// Verify actual HTTP bytes as well as the SDK's decoded object.
+	wire := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"trace_get","arguments":{"trace_id":"` + testtrace.ID + `","max_bytes":900}}}`
+	for _, test := range []struct {
+		body   string
+		status int
+	}{{wire, 200}, {strings.Repeat(" ", 65536) + wire, 413}} {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != test.status {
+			t.Fatalf("status %d: %s (%v)", response.StatusCode, body, err)
+		}
+		if test.status == 200 && (len(body) > len(small)+200 || strings.Count(string(body), testtrace.ID) != 1) {
+			t.Fatalf("unexpected wire response: %s", body)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, nil)
 	if err != nil {
