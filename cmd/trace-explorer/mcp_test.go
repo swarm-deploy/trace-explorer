@@ -272,17 +272,41 @@ func TestMCPTransport(t *testing.T) {
 		t.Fatal("unknown tool accepted")
 	}
 	for _, in := range []args{
+		{"trace_id": testtrace.ID, "span_ids": nil},
+		{"trace_id": testtrace.ID, "profile": nil},
+		{"trace_id": testtrace.ID, "max_bytes": nil},
+		{"trace_id": testtrace.ID, "span_ids": []string{}},
+		{"trace_id": testtrace.ID, "profile": testtrace.Secret},
 		{"trace_id": "invalid"}, {"trace_id": testtrace.ID, "profile": "full"}, {"trace_id": testtrace.ID, "max_bytes": 1 << 21},
 		{"trace_id": testtrace.ID, "profile": "compact", "span_ids": []string{testtrace.DBSpan}},
 		{"trace_id": testtrace.ID, "url": "http://untrusted.invalid"}, {"trace_id": strings.Repeat("a", 32)},
 	} {
 		result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "trace_get", Arguments: in})
 		if err != nil || !result.IsError {
-			t.Fatal(in, err, result)
+			t.Error("expected tool error for", in, err)
+			continue
 		}
 		encoded, _ := json.Marshal(result)
 		if strings.Contains(string(encoded), testtrace.Secret) {
 			t.Fatal("leaked backend error")
+		}
+	}
+	for _, input := range []args{
+		{"from": testtrace.Secret},
+		{"span_attributes": args{"authorization": testtrace.Secret}},
+		{"resource_attributes": args{"query": "{ status = error }"}},
+		{"operation_name": "https://untrusted.invalid"},
+		{"limit": nil},
+	} {
+		input["service_name"] = "checkout"
+		input["to"] = now
+		if _, ok := input["from"]; !ok {
+			input["from"] = now.Add(-time.Hour)
+		}
+		result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "trace_search", Arguments: input})
+		encoded, _ := json.Marshal(result)
+		if err != nil || !result.IsError || strings.Contains(string(encoded), testtrace.Secret) {
+			t.Errorf("unsafe search validation: %s (%v)", encoded, err)
 		}
 	}
 	call, stop := context.WithCancel(ctx)

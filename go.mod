@@ -3,6 +3,7 @@ module github.com/swarm-deploy/trace-explorer
 go 1.27.5
 
 require (
+	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/swarm-deploy/trace-explorer/pkg/grpc-api v0.0.0
 	go.opentelemetry.io/proto/otlp v1.11.0
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
