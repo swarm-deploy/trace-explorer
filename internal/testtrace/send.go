@@ -35,7 +35,7 @@ func Export(ctx context.Context, endpoint string, data *otlp.TracesData) error {
 	if err != nil {
 		return fmt.Errorf("export test traces: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("OTLP returned HTTP %d", resp.StatusCode)
 	}
