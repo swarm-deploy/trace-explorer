@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"time"
 
 	"github.com/swarm-deploy/trace-explorer/internal/jaeger"
+	"github.com/swarm-deploy/trace-explorer/internal/mcpserver"
 	"github.com/swarm-deploy/trace-explorer/internal/read"
 	"github.com/swarm-deploy/trace-explorer/internal/sourcehttp"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
@@ -18,6 +20,10 @@ import (
 )
 
 type config struct {
+	MCP struct {
+		Enabled bool   `yaml:"enabled"`
+		Address string `yaml:"address"`
+	} `yaml:"mcp"`
 	GRPC struct {
 		Address string `yaml:"address"`
 	} `yaml:"grpc"`
@@ -41,6 +47,9 @@ func loadConfig(path string) (config, error) {
 	}
 	if cfg.GRPC.Address == "" {
 		return cfg, errors.New("grpc.address is required")
+	}
+	if cfg.MCP.Enabled && cfg.MCP.Address == "" {
+		cfg.MCP.Address = "127.0.0.1:8080"
 	}
 	return cfg, nil
 }
@@ -66,16 +75,39 @@ func serve(ctx context.Context, cfg config) error {
 	defer func() { _ = listener.Close() }()
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(64<<10), grpc.MaxSendMsgSize(read.MaxResponseBytes), grpc.ConnectionTimeout(10*time.Second))
 	pb.RegisterTraceReadServiceServer(server, service)
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+
+	if cfg.MCP.Enabled {
+		web, err := net.Listen("tcp", cfg.MCP.Address)
+		if err != nil {
+			return fmt.Errorf("listen MCP: %w", err)
+		}
+		defer web.Close()
+		httpServer := &http.Server{
+			Handler: mcpserver.Handler(service), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second,
+			MaxHeaderBytes: 16 << 10,
+		}
+
+		go func() { done <- httpServer.Serve(web) }()
+		defer func() {
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := httpServer.Shutdown(shutdown); err != nil {
+				_ = httpServer.Close()
+			}
+		}()
+	}
 	go func() { done <- server.Serve(listener) }()
 	select {
 	case err := <-done:
 		server.Stop()
-		return fmt.Errorf("serve gRPC: %w", err)
+		return fmt.Errorf("trace transport stopped: %w", err)
 	case <-ctx.Done():
 		timer := time.AfterFunc(5*time.Second, server.Stop)
 		defer timer.Stop()
 		server.GracefulStop()
+		// Wait for gRPC to release its listener. HTTP drains on return.
 		<-done
 		return nil
 	}
