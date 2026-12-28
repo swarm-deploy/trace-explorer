@@ -2,13 +2,15 @@
 package read
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/swarm-deploy/trace-explorer/internal/otlpjson"
 	"github.com/swarm-deploy/trace-explorer/pkg/compress"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -73,6 +75,25 @@ func normalize(id string, n int) (string, error) {
 	return "", status.Errorf(codes.InvalidArgument, "expected a nonzero %d-digit hexadecimal ID", n)
 }
 
+func validSourceID(id []byte, size int) bool {
+	return len(id) == size && len(bytes.Trim(id, "\x00")) > 0
+}
+
+func validSpanIDs(sp *otlp.Span, id string) bool {
+	if !validSourceID(sp.GetSpanId(), 8) || hex.EncodeToString(sp.GetTraceId()) != id {
+		return false
+	}
+	if p := sp.GetParentSpanId(); len(p) > 0 && !validSourceID(p, 8) {
+		return false
+	}
+	for _, link := range sp.GetLinks() {
+		if !validSourceID(link.GetTraceId(), 16) || !validSourceID(link.GetSpanId(), 8) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) load(ctx context.Context, id string) (*pb.GetTraceResponse, error) {
 	id, err := normalize(id, 32)
 	if err != nil {
@@ -86,17 +107,20 @@ func (s *Service) load(ctx context.Context, id string) (*pb.GetTraceResponse, er
 	for _, rs := range data.GetResourceSpans() {
 		for _, ss := range rs.GetScopeSpans() {
 			count += len(ss.GetSpans())
-			if count > 10000 {
+			if count > otlpjson.MaxSpans {
 				return nil, status.Error(codes.ResourceExhausted, "trace exceeds 10000 spans")
 			}
 			for _, sp := range ss.GetSpans() {
-				if hex.EncodeToString(sp.GetTraceId()) != id {
-					return nil, status.Error(codes.Unavailable, "source returned an unexpected trace ID")
+				if !validSpanIDs(sp, id) {
+					return nil, status.Error(codes.Unavailable, "invalid or unexpected source identifier")
 				}
 			}
 		}
 	}
 	if count == 0 {
+		if partial {
+			return nil, status.Error(codes.Unavailable, "partial response contained no usable spans")
+		}
 		return nil, status.Error(codes.NotFound, "trace not found")
 	}
 	if ctx.Err() != nil {
@@ -195,13 +219,35 @@ func limit(n uint32) (int, error) {
 	return int(n), nil
 }
 
+// Filters may appear in source request URLs and tool results. Restrict them
+// before either transport can forward a credential, query or endpoint.
+var (
+	keySyntax     = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./-]*$`)
+	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	sensitiveKey  = regexp.MustCompile(`(?i)(^|[_.\-/])(auth|headers?|session|dsn|connection[._-]?string|endpoint|query|traceql|statement|sql|q)([_.\-/]|$)|(^|[_.\-/])(url|uri)([_.-]full)?$`)
+	valueSyntax   = regexp.MustCompile(`^[\pL\pN_./:*-][\pL\pN_./:*{} -]*$`)
+	credential    = regexp.MustCompile(`(?i)(^|[.:_ /-])(authorization|credentials?|password|passwd|secret|cookie|token|(?:api|access|private)[._ -]?key)([.:_ /-]|$)|\b(?:bearer|basic) +|^(?:sk-|gh[pousr]_|github_pat_|eyJ[A-Za-z0-9_-]+\.)`)
+	rawQuery      = regexp.MustCompile(`(?i)\b(select|exec|drop|alter|truncate|grant|revoke|insert +into|delete +from|create +table|update +.+ +set) +`)
+	address       = regexp.MustCompile(`(?i)//|^(?:https?|file|ftp|postgres(?:ql)?|mysql|redis|grpc):|^[a-z0-9_.-]+:[0-9]+(?:/|$)`)
+)
+
 func validName(s string) bool {
-	return len(s) <= 256 && strings.TrimSpace(s) != "" && strings.IndexFunc(s, unicode.IsControl) < 0
+	return len(s) <= 256 && valueSyntax.MatchString(s) && !credential.MatchString(s) && !rawQuery.MatchString(s) && !address.MatchString(s)
+}
+
+func validKey(key string) bool {
+	if len(key) > 256 || !keySyntax.MatchString(key) || strings.Contains(key, "//") {
+		return false
+	}
+	// Check complete components, including accessToken and clientSecret.
+	// Preserve the original spelling when issuing an exact filter.
+	parts := camelBoundary.ReplaceAllString(key, "$1.$2")
+	return !sensitiveKey.MatchString(parts) && !credential.MatchString(parts)
 }
 
 func validateSearch(in *pb.SearchTracesRequest) error {
 	if !validName(in.GetServiceName()) || (in.OperationName != "" && !validName(in.OperationName)) {
-		return status.Error(codes.InvalidArgument, "service_name required and names limited to 256 bytes")
+		return status.Error(codes.InvalidArgument, "service_name required and names must be safe identifiers or operation labels of up to 256 bytes")
 	}
 	if !in.From.IsValid() || !in.To.IsValid() || !in.From.AsTime().Before(in.To.AsTime()) {
 		return status.Error(codes.InvalidArgument, "expected valid from < to timestamps")
@@ -217,7 +263,7 @@ func validateSearch(in *pb.SearchTracesRequest) error {
 	}
 	for _, attrs := range []map[string]string{in.SpanAttributes, in.ResourceAttributes} {
 		for k, v := range attrs {
-			if !validName(k) || !validName(v) {
+			if !validKey(k) || !validName(v) {
 				return status.Error(codes.InvalidArgument, "invalid attribute filter")
 			}
 		}

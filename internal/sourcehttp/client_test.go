@@ -23,12 +23,7 @@ func TestBoundedRead(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/large":
-			chunk := strings.Repeat("x", 1<<20)
-			for i := 0; i < 17; i++ {
-				if _, err := io.WriteString(w, chunk); err != nil {
-					return
-				}
-			}
+			w.Header().Set("Content-Length", "16777217") // 16 MiB + one, without sending the payload.
 		case "/redirect":
 			http.Redirect(w, r, "/large", http.StatusFound)
 		case "/wait":
@@ -63,5 +58,23 @@ func TestBoundedRead(t *testing.T) {
 	case <-canceled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancellation did not reach HTTP handler")
+	}
+}
+
+func TestUnknownLengthReadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		body      string
+		want      codes.Code
+		remaining int
+	}{
+		{"12345", codes.OK, 0},
+		{"1234567", codes.ResourceExhausted, 1},
+	} {
+		r := strings.NewReader(tc.body)
+		resp := &http.Response{ContentLength: -1, Body: io.NopCloser(r)}
+		data, err := boundedBody(t.Context(), resp, 5)
+		if status.Code(err) != tc.want || r.Len() != tc.remaining || (err != nil && data != nil) || (err == nil && string(data) != tc.body) {
+			t.Fatalf("length %d: %q, %v, unread %d", len(tc.body), data, err, r.Len())
+		}
 	}
 }

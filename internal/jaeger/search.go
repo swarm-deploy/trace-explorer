@@ -25,21 +25,12 @@ func (r *Reader) Search(ctx context.Context, in *pb.SearchTracesRequest) ([]*pb.
 	if err != nil {
 		return nil, false, err
 	}
-	data, err := r.client.Get(ctx, "/api/v3/traces", params)
-	if err != nil {
-		// Jaeger 2.23 returns HTTP 404 for an empty search, too.
-		var reply struct{ Error streamError }
-		if status.Code(err) == codes.NotFound && json.Unmarshal(data, &reply) == nil && reply.Error.HTTP == 404 && reply.Error.Message == "No traces found" {
-			return nil, false, nil
-		}
-		return nil, false, queryError(err)
+	traces, partial, err := r.traces(ctx, "/api/v3/traces", params)
+	if status.Code(err) == codes.NotFound {
+		return nil, false, nil
 	}
-	traces, partial, err := decode(ctx, data)
 	if err != nil {
-		if status.Code(err) == codes.NotFound && len(data) > 0 {
-			return nil, false, nil
-		}
-		return nil, false, queryError(err)
+		return nil, false, err
 	}
 	return summarize(traces, in, partial)
 }
@@ -118,14 +109,16 @@ func summarize(data *otlp.TracesData, in *pb.SearchTracesRequest, partial bool) 
 			}
 		}
 	}
-	out := make([]*pb.TraceSummary, 0, len(all))
+	// Jaeger limits before we can check scope and status. Reaching the
+	// depth can hide further candidates even when all returned rows fail.
+	partial = partial || len(all) >= int(in.Limit)
+	out := make([]*pb.TraceSummary, 0, min(len(all), int(in.Limit)))
 	for _, id := range order {
 		c := all[id]
 		if !c.matched {
 			continue
 		}
 		if len(out) == int(in.Limit) {
-			partial = true
 			break
 		}
 		tr := &pb.TraceSummary{TraceId: id}

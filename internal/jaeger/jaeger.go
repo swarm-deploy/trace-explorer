@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/swarm-deploy/trace-explorer/internal/otlpjson"
 	"github.com/swarm-deploy/trace-explorer/internal/sourcehttp"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc/codes"
@@ -72,7 +73,19 @@ func queryError(err error) error {
 
 // Trace concatenates all result chunks without merging resource identities.
 func (r *Reader) Trace(ctx context.Context, id string) (*otlp.TracesData, bool, error) {
-	data, err := r.client.Get(ctx, "/api/v3/traces/"+id, url.Values{"raw_traces": {"true"}})
+	return r.traces(ctx, "/api/v3/traces/"+id, url.Values{"raw_traces": {"true"}})
+}
+
+func (r *Reader) traces(ctx context.Context, path string, params url.Values) (*otlp.TracesData, bool, error) {
+	data, err := r.client.Get(ctx, path, params)
+	if status.Code(err) == codes.NotFound {
+		// A proxy or a bad base path can also return HTTP 404. Only accept
+		// the no-data response observed on Jaeger 2.23 as evidence of a miss.
+		var reply struct{ Error streamError }
+		if json.Unmarshal(data, &reply) != nil || !reply.Error.miss() {
+			return nil, false, queryError(err)
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -85,7 +98,31 @@ type streamError struct {
 	Message string `json:"message"`
 }
 
+func (e streamError) miss() bool {
+	return e.Code == int(codes.NotFound) || (e.Code == 0 && e.HTTP == 404 && e.Message == "No traces found")
+}
+
+func (e streamError) safeError() error {
+	switch {
+	case e.miss():
+		return status.Error(codes.NotFound, "no traces found")
+	case e.Code == int(codes.Canceled):
+		return status.Error(codes.Canceled, "Jaeger request canceled")
+	case e.Code == int(codes.Unimplemented) || e.HTTP == 501:
+		return status.Error(codes.Unimplemented, "query not supported by Jaeger")
+	case e.Code == int(codes.DeadlineExceeded) || e.HTTP == 504 || e.HTTP == 408:
+		return status.Error(codes.DeadlineExceeded, "Jaeger timeout")
+	case e.Code == int(codes.ResourceExhausted) || e.HTTP == 429 || e.HTTP == 413:
+		return status.Error(codes.ResourceExhausted, "Jaeger limit exceeded")
+	default:
+		return status.Error(codes.Unavailable, "Jaeger stream failed")
+	}
+}
+
 func decode(ctx context.Context, data []byte) (*otlp.TracesData, bool, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, false, invalid
+	}
 	out := new(otlp.TracesData)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	count := 0
@@ -108,16 +145,10 @@ func decode(ctx context.Context, data []byte) (*otlp.TracesData, bool, error) {
 			if count > 0 {
 				return out, true, nil
 			}
-			switch {
-			case e.Code == 5 || e.HTTP == 404:
-				return nil, false, status.Error(codes.NotFound, "no traces found")
-			case e.Code == 4 || e.HTTP == 504:
-				return nil, false, status.Error(codes.DeadlineExceeded, "Jaeger timeout")
-			case e.Code == 8 || e.HTTP == 429:
-				return nil, false, status.Error(codes.ResourceExhausted, "Jaeger limit exceeded")
-			default:
-				return nil, false, status.Error(codes.Unavailable, "Jaeger stream failed")
-			}
+			return nil, false, e.safeError()
+		}
+		if err := otlpjson.CheckSpans(ctx, chunk.Result, otlpjson.MaxSpans-count); err != nil {
+			return nil, false, err
 		}
 		var part otlp.TracesData
 		if protojson.Unmarshal(chunk.Result, &part) != nil {
@@ -126,9 +157,6 @@ func decode(ctx context.Context, data []byte) (*otlp.TracesData, bool, error) {
 		for _, rs := range part.ResourceSpans {
 			for _, ss := range rs.ScopeSpans {
 				count += len(ss.Spans)
-				if count > 10000 {
-					return nil, false, status.Error(codes.ResourceExhausted, "response exceeds 10000 spans")
-				}
 				for _, sp := range ss.Spans {
 					if !decodeIDs(&sp.TraceId, &sp.SpanId) {
 						return nil, false, invalid

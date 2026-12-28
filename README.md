@@ -124,8 +124,22 @@ Unknown configuration keys and additional YAML documents fail startup.
 | Source | 16 MiB after decompression, 10,000 spans per read or search |
 | Search interval | Required start inclusive and end exclusive, up to 24 h UTC |
 | List and search limit | 20 by default, up to 100 |
-| Names and filters | Nonblank names, keys and values up to 256 bytes without controls. At most 16 attribute predicates. |
+| Names and filters | Up to 256 bytes per label, key or value. At most 16 attribute predicates. |
+| Minimum trace duration | 0 through 24 h when supported by the provider |
 | View and details | 32 KiB default compact budget, at most 1 MiB JSON. Details allow 1–16 original span IDs. |
+
+Use diagnostic labels such as `checkout`, `POST /orders/{id}`,
+`docker.swarm.service.name=api_checkout` or `error.type=23502`. Attribute keys
+start with a letter, digit or underscore and can also contain dots, slashes
+and hyphens. Names and values allow letters, digits, underscores, dots,
+slashes, hyphens, colons, asterisks and internal spaces or route braces.
+Provider-specific restrictions may still apply.
+
+Filters travel in source request URLs and may be echoed in tool results.
+Never include credentials or private data. Validation rejects recognizable
+secrets, endpoints, raw queries and sensitive fields such as authorization
+headers, cookies and database statements. A short private string can still
+look like a legitimate label.
 
 `InvalidArgument` covers malformed inputs. `ResourceExhausted` covers size,
 count and budget limits. Oversized OTLP fails as a whole. Unsupported queries
@@ -139,8 +153,10 @@ Verified on Jaeger 2.23.0 with memory storage. The reader uses the
 [stable HTTP v3 API](https://www.jaegertracing.io/docs/2.23/architecture/apis/).
 It requests unadjusted traces and combines streamed JSON result envelopes.
 Jaeger does not attest completeness. The service reports UNKNOWN by default
-and PARTIAL after a stream error following usable spans or a known list
-cutoff. The source flag is independent of JSON budget truncation.
+and PARTIAL after a stream error following usable spans, a list cutoff
+or reaching the requested search depth before checking the attribute scopes.
+The source flag is independent of JSON budget truncation. An unrecognized
+HTTP 404 or empty HTTP 200 body indicates a source failure.
 
 Search sends service, operation, timestamps, `search_depth` and attributes
 in one bounded FindTraces request. Jaeger combines attribute scopes. The
@@ -154,8 +170,9 @@ fill the page. Discovery uses GetServices and GetOperations.
 ### Live smoke test
 
 Start an isolated Jaeger 2.23.0 with OTLP HTTP on localhost port 4318 and
-Query on port 16686. For example, use the swarm-deploy testenv Jaeger
-configuration. Bind only loopback for this test.
+Query on port 16686. This example uses a sibling swarm-deploy checkout.
+Ensure `testenv/jaeger.yaml` is readable by the Jaeger container user.
+Bind only loopback for this test.
 
 ```sh
 docker run --rm -d --name test-jaeger \

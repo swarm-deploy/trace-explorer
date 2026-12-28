@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -219,4 +220,128 @@ func TestValidationBeforeSourceRead(t *testing.T) {
 	q.To = timestamppb.New(q.From.AsTime().Add(25 * time.Hour))
 	_, err = client.SearchTraces(ctx, q)
 	check(codes.ResourceExhausted, err)
+}
+
+func TestUnsafeSearchRejectedBeforeRead(t *testing.T) {
+	var calls atomic.Int32
+	client := localClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, rootChunk)
+	})
+	ctx := t.Context()
+	for _, tc := range []struct{ name, key, value string }{
+		{"auth header", "http.request.header.authorization", "hidden"},
+		{"api key", "x-api-key", "hidden"},
+		{"cookie", "http.request.header.Cookie", "hidden"},
+		{"token", "accessToken", "hidden"},
+		{"dsn", "db.connection_string", "hidden"},
+		{"sql", "db.statement", "hidden"},
+		{"query", "query", "hidden"},
+		{"raw backend", "traceql", "hidden"},
+		{"address", "endpoint", "hidden"},
+		{"url as key", "https://hidden", "prod"},
+		{"url as value", "custom", "https://hidden"},
+		{"protocol relative URL", "custom", "//hidden"},
+		{"credentials", "custom", "Bearer hidden"},
+		{"basic auth", "custom", "Basic hidden"},
+		{"raw selector", "custom", "{ resource.service.name = \"hidden\" }"},
+		{"raw SQL", "custom", "SELECT hidden FROM table"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := window("frontend")
+			for _, scope := range []*map[string]string{&q.ResourceAttributes, &q.SpanAttributes} {
+				*scope = map[string]string{tc.key: tc.value}
+				_, err := client.SearchTraces(ctx, q)
+				if status.Code(err) != codes.InvalidArgument || strings.Contains(err.Error(), "hidden") {
+					t.Fatalf("expected safe InvalidArgument: %v", err)
+				}
+				*scope = nil
+			}
+		})
+	}
+	q := window("https://hidden")
+	_, err := client.ListOperations(ctx, &pb.ListOperationsRequest{ServiceName: q.ServiceName})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid service accepted: %v", err)
+	}
+	q = window("frontend")
+	q.OperationName = "Bearer hidden"
+	_, err = client.SearchTraces(ctx, q)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid operation accepted: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("%d unsafe requests reached the source", calls.Load())
+	}
+}
+
+func TestSourceMissVersusFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		http       int
+		code       codes.Code
+	}{
+		{"missing query route", "unknown route", 404, codes.Unavailable},
+		{"empty body", "", 200, codes.Unavailable},
+		{"whitespace body", "  ", 200, codes.Unavailable},
+		{"unsupported", `{"error":{"grpcCode":12,"message":"private"}}`, 200, codes.Unimplemented},
+		{"cancelled", `{"error":{"grpcCode":1,"message":"private"}}`, 200, codes.Canceled},
+		{"missing stream route", `{"error":{"httpCode":404,"message":"unknown route"}}`, 200, codes.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := localClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.http)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			_, err := client.GetTrace(t.Context(), &pb.GetTraceRequest{TraceId: sampleID})
+			if status.Code(err) != tc.code || strings.Contains(err.Error(), "private") {
+				t.Errorf("get returned %v, want %v", err, tc.code)
+			}
+			_, err = client.SearchTraces(t.Context(), window("db"))
+			if status.Code(err) != tc.code || strings.Contains(err.Error(), "private") {
+				t.Errorf("search returned %v, want %v", err, tc.code)
+			}
+		})
+	}
+}
+
+func TestSearchDepthBeforeScopeCheck(t *testing.T) {
+	client := localClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, dbChunk) })
+	q := window("db")
+	q.Limit = 1
+	q.ResourceAttributes = map[string]string{"error.type": "23502"}
+	result, err := client.SearchTraces(t.Context(), q)
+	if err != nil || len(result.Traces) != 0 || result.Completeness != pb.Completeness_PARTIAL {
+		t.Fatalf("scope check removed the only candidate at search_depth: %v, %v", result, err)
+	}
+}
+
+func TestSearchKeepsDiagnosticLabels(t *testing.T) {
+	q := window("orders-service")
+	q.OperationName = "POST /orders/{id}"
+	q.ResourceAttributes = map[string]string{"docker.swarm.service.name": "api_checkout", "security.level": "high", "author.name": "Ada"}
+	q.SpanAttributes = map[string]string{"http.response.status_code": "500", "duration": "22", "url.path": "/orders", "custom-label": "example"}
+	expected := maps.Clone(q.ResourceAttributes)
+	maps.Copy(expected, q.SpanAttributes)
+	client := localClient(t, func(w http.ResponseWriter, r *http.Request) {
+		params := r.URL.Query()
+		var attrs map[string]string
+		if params.Get("query.service_name") != q.ServiceName || params.Get("query.operation_name") != q.OperationName || json.Unmarshal([]byte(params.Get("query.attributes")), &attrs) != nil || !maps.Equal(expected, attrs) {
+			t.Error("lost an exact filter")
+		}
+		_, _ = io.WriteString(w, `{"result":{"resourceSpans":[]}}`)
+	})
+	if _, err := client.SearchTraces(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSpanLimitAcrossChunks(t *testing.T) {
+	client := localClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, rootChunk+`{"result":{"resourceSpans":[{"scopeSpans":[{"spans":[`+strings.Repeat("{},", 9999)+`{}]}]}]}}`)
+	})
+	_, err := client.GetTrace(t.Context(), &pb.GetTraceRequest{TraceId: sampleID})
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("expected response limit before ID decoding, got %v", err)
+	}
 }

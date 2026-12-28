@@ -70,17 +70,29 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) ([]byt
 	default:
 		return nil, status.Error(codes.Unavailable, "source unavailable")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	data, err := boundedBody(ctx, resp, maxBody)
 	if err != nil {
-		return nil, readError(ctx, err)
-	}
-	if len(data) > maxBody {
-		return nil, status.Error(codes.ResourceExhausted, "source response exceeds 16 MiB")
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return data, status.Error(codes.NotFound, "source returned no data")
 	}
 	return data, nil
+}
+
+// Reject a known excessive length before downloading. Compressed and
+// streamed responses still need an independent decoded byte limit.
+func boundedBody(ctx context.Context, resp *http.Response, limit int64) ([]byte, error) {
+	if resp.ContentLength <= limit {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			return nil, readError(ctx, err)
+		}
+		if int64(len(data)) <= limit {
+			return data, nil
+		}
+	}
+	return nil, status.Errorf(codes.ResourceExhausted, "source response exceeds %d bytes", limit)
 }
 
 func readError(ctx context.Context, err error) error {
