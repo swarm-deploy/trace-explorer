@@ -74,7 +74,7 @@ func start(t *testing.T, cfg config) pb.TraceReadServiceClient {
 }
 
 func TestMCPConfig(t *testing.T) {
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"services":["checkout"]}`) }))
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `{"services":["checkout"]}`) }))
 	defer source.Close()
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -196,17 +196,17 @@ func TestMCPTransport(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v3/services":
-			fmt.Fprint(w, `{"services":["checkout"]}`)
+			_, _ = fmt.Fprint(w, `{"services":["checkout"]}`)
 		case "/api/v3/operations":
-			fmt.Fprint(w, `{"operations":[{"name":"POST /orders"}]}`)
+			_, _ = fmt.Fprint(w, `{"operations":[{"name":"POST /orders"}]}`)
 		case "/api/v3/traces/" + testtrace.SuccessID:
 			started <- struct{}{}
 			<-r.Context().Done()
 			canceled <- struct{}{}
 		case "/api/v3/traces", "/api/v3/traces/" + testtrace.ID:
-			fmt.Fprintf(w, `{"result":%s}{"error":{"grpcCode":13,"message":"TRACE_SECRET_812"}}`, body)
+			_, _ = fmt.Fprintf(w, `{"result":%s}{"error":{"grpcCode":13,"message":"TRACE_SECRET_812"}}`, body)
 		default:
-			http.Error(w, testtrace.Secret, 503)
+			http.Error(w, testtrace.Secret, http.StatusServiceUnavailable)
 		}
 	}))
 	defer source.Close()
