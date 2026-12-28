@@ -92,3 +92,109 @@ regenerate the v1 client. The script pins protoc, OTLP and the Go generators.
 CI runs `make verify-api` to detect drift and tests and vets both modules.
 Run `go test ./pkg/compress -run TestSize -bench=. -benchmem -v` for compact
 OTLP JSON comparisons and CPU and allocation benchmarks.
+
+## Run the read service
+
+Configure exactly one data source. Use [jaeger.example.yaml](jaeger.example.yaml)
+with a Jaeger container named `jaeger` on an isolated Docker network. Make
+the file readable by UID 65532. The address `:9090` binds to the container's
+interfaces. Keep gRPC private. There is no client authentication or TLS on
+this listener. **Every client can read raw, potentially sensitive OTLP** with
+`GetTrace`. Only connect trusted clients. Never mount a Docker socket.
+
+```sh
+docker network create --internal trace-net
+docker network connect trace-net jaeger
+docker build --build-arg VERSION="$(git rev-parse --short HEAD)" -t trace-explorer:local .
+docker run --rm --name trace-explorer --network trace-net \
+  -v "$PWD/jaeger.example.yaml:/trace.yaml:ro" trace-explorer:local --config /trace.yaml
+```
+
+Connect from that network at `trace-explorer:9090`. Use SIGTERM or SIGINT
+to stop. Shutdown allows five seconds for active requests. Credentials,
+queries and fragments are rejected in the configured HTTP(S) base URL.
+Unknown configuration keys and additional YAML documents fail startup.
+
+### Limits and failures
+
+| Boundary | Limit |
+| --- | --- |
+| Per operation | 10 seconds, or the client's earlier deadline |
+| gRPC | 64 KiB request, 16 MiB response. Configure clients with the same limits. |
+| Source | 16 MiB after decompression, 10,000 spans per read or search |
+| Search interval | Required start inclusive and end exclusive, up to 24 h UTC |
+| List and search limit | 20 by default, up to 100 |
+| Names and filters | Up to 256 bytes per label, key or value. At most 16 attribute predicates. |
+| Minimum trace duration | 0 through 24 h when supported by the provider |
+| View and details | 32 KiB default compact budget, at most 1 MiB JSON. Details allow 1–16 original span IDs. |
+
+Use diagnostic labels such as `checkout`, `POST /orders/{id}`,
+`docker.swarm.service.name=api_checkout` or `error.type=23502`. Attribute keys
+start with a letter, digit or underscore and can also contain dots, slashes
+and hyphens. Names and values allow letters, digits, underscores, dots,
+slashes, hyphens, colons, asterisks and internal spaces or route braces.
+Provider-specific restrictions may still apply.
+
+Filters travel in source request URLs and may be echoed in tool results.
+Never include credentials or private data. Validation rejects recognizable
+secrets, endpoints, raw queries and sensitive fields such as authorization
+headers, cookies and database statements. A short private string can still
+look like a legitimate label.
+
+`InvalidArgument` covers malformed inputs. `ResourceExhausted` covers size,
+count and budget limits. Oversized OTLP fails as a whole. Unsupported queries
+return `Unimplemented`. A missing trace returns `NotFound`. Empty searches
+succeed with zero candidates. Source failures return `Unavailable`, timeouts
+return `DeadlineExceeded` and client cancellation returns `Canceled`.
+
+### Jaeger Query v3
+
+Verified on Jaeger 2.23.0 with memory storage. The reader uses the
+[stable HTTP v3 API](https://www.jaegertracing.io/docs/2.23/architecture/apis/).
+It requests unadjusted traces and combines streamed JSON result envelopes.
+Jaeger does not attest completeness. The service reports UNKNOWN by default
+and PARTIAL after a stream error following usable spans, a list cutoff
+or reaching the requested search depth before checking the attribute scopes.
+The source flag is independent of JSON budget truncation. An unrecognized
+HTTP 404 or empty HTTP 200 body indicates a source failure.
+
+Search sends service, operation, timestamps, `search_depth` and attributes
+in one bounded FindTraces request. Jaeger combines attribute scopes. The
+reader verifies each candidate against one matching span and its resource,
+including OTel ERROR status for the `error=true` filter. Use exact scalar
+values as strings. Conflicting values for one attribute across scopes and
+`min_duration` return `Unimplemented` because Jaeger filters span duration.
+Candidate verification may reduce the result count. No extra trace reads
+fill the page. Discovery uses GetServices and GetOperations.
+
+### Live smoke test
+
+Start an isolated Jaeger 2.23.0 with OTLP HTTP on localhost port 4318 and
+Query on port 16686. This example uses a sibling swarm-deploy checkout.
+Ensure `testenv/jaeger.yaml` is readable by the Jaeger container user.
+Bind only loopback for this test.
+
+```sh
+docker run --rm -d --name test-jaeger \
+  -p 127.0.0.1:16686:16686 -p 127.0.0.1:4318:4318 \
+  -v "$PWD/../swarm-deploy/testenv/jaeger.yaml:/jaeger/config.yaml:ro" \
+  jaegertracing/jaeger:2.23.0 --config /jaeger/config.yaml
+sed -e 's/:9090/127.0.0.1:19090/' -e 's@//jaeger:@//127.0.0.1:@' \
+  jaeger.example.yaml > /tmp/trace-local.yaml
+make build
+./bin/trace-explorer --config /tmp/trace-local.yaml
+```
+
+In another terminal, opt in to exporting synthetic traces and checking all
+six RPCs with a 30-second deadline. Normal tests only use local fixtures.
+
+```sh
+TRACE_LIVE_GRPC=127.0.0.1:19090 TRACE_LIVE_OTLP=http://127.0.0.1:4318 \
+  go test ./cmd/trace-explorer -run '^TestJaegerLive$' -count=1 -v
+```
+
+Expect two checkouts in the last hour, one HTTP 500 and a PostgreSQL NOT
+NULL failure in span `3333333333333333` of trace
+`11111111222222223333333344444444`. The test checks that the SQL and
+secret marker stay out of both tool views. Repeated runs reuse the fixture
+to avoid duplicate span IDs. Start fresh memory storage after one hour.
