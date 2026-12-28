@@ -40,6 +40,12 @@ On SIGINT or SIGTERM the service allows up to five seconds for active requests.
 
 ## Run in Docker
 
+To use a release, replace `build: .` in the Compose example with
+`image: swarmdeployorg/trace-explorer:1.2.3` for release `v1.2.3`.
+Substitute an available version from [Docker Hub](https://hub.docker.com/r/swarmdeployorg/trace-explorer/tags).
+Images support Linux on AMD64 and ARM64. Omit the leading `v` or `V` and
+keep any prerelease suffix. There is no automatic `latest` tag.
+
 In the [Compose example](../docker-compose.yml), change the inline
 `configs.explorer.content` to use your backend's address. When connecting
 to an existing backend, remove the demo storage service, its `depends_on`

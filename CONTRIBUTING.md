@@ -28,6 +28,20 @@ After editing [the v1 contract](api/traceexplorer/v1/read.proto), run
 script pins protoc, OTLP and Go generators. Commit the regenerated client
 with its inputs. CI also runs `make verify-api` to detect drift.
 
+## Publish a Docker image
+
+The [release workflow](.github/workflows/release.yaml) needs the Actions
+secrets `DOCKERHUB_LOGIN` and `DOCKERHUB_PASSWORD`. Use a Docker Hub access
+token with push access to `swarmdeployorg/trace-explorer` for the password.
+
+Publish a GitHub Release or prerelease with a version tag such as `v1.2.3`
+or `v1.2.3-rc.1`. Pushing the tag alone does not publish an image.
+The workflow listens for `released` and `prereleased`. Publish prereleases
+directly because [GitHub skips `prereleased` for saved drafts](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release).
+
+After the workflow succeeds, run `docker buildx imagetools inspect` on the
+[versioned image](docs/configuration.md#run-in-docker) to check both platforms.
+
 ## Live tests
 
 Run from the repository root against **fresh, disposable backends only**.
