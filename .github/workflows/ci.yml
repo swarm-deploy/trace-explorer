@@ -26,3 +26,9 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.mod
       - run: make ${{ matrix.target }}
+      - name: Smoke-test the container
+        if: matrix.target == 'build'
+        run: |
+          docker build --build-arg VERSION="$GITHUB_SHA" -t trace-explorer:ci .
+          docker run --rm trace-explorer:ci --help
+          docker run --rm trace-explorer:ci --version | grep -F "$GITHUB_SHA"
