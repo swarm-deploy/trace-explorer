@@ -141,7 +141,7 @@ func Handler(service *read.Service) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"operations": append([]string{}, r.Operations...), "completeness": r.Completeness.String()}, nil
+		return map[string]any{"service_name": in.Service, "operations": append([]string{}, r.Operations...), "completeness": r.Completeness.String()}, nil
 	})
 	add(s, "trace_search", "Find candidates by service and UTC window. All span filters must match one span. Results may be incomplete.", func(ctx context.Context, in searchInput) (any, error) {
 		return search(ctx, service, in)
