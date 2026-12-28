@@ -1,0 +1,47 @@
+name: trace-explorer-jaeger
+
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    command: ["--config", "/jaeger/config.yaml"]
+    volumes:
+      - "./jaeger.yaml:/jaeger/config.yaml:ro"
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  trace-explorer:
+    build: ../..
+    command: ["--config", "/trace.yaml"]
+    depends_on: [jaeger]
+    configs:
+      - source: explorer
+        target: /trace.yaml
+    # No authentication. Only publish to loopback for local clients and live tests.
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:19090:9090"
+
+  seed:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.156.0
+    profiles: [demo]
+    depends_on: [jaeger]
+    command:
+      - traces
+      - --service=checkout
+      - --traces=5
+      - --status-code=Error
+      - --otlp-http
+      - --otlp-insecure
+      - --otlp-endpoint=jaeger:4318
+
+configs:
+  explorer:
+    content: |
+      grpc:
+        address: ":9090"
+      mcp:
+        enabled: true
+        address: ":8080"
+      datasource:
+        provider: jaeger
+        endpoint: http://jaeger:16686
