@@ -14,6 +14,7 @@ import (
 	"github.com/swarm-deploy/trace-explorer/internal/mcpserver"
 	"github.com/swarm-deploy/trace-explorer/internal/read"
 	"github.com/swarm-deploy/trace-explorer/internal/sourcehttp"
+	"github.com/swarm-deploy/trace-explorer/internal/tempo"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/grpc"
@@ -64,6 +65,8 @@ func serve(ctx context.Context, cfg config) error {
 	switch cfg.Datasource.Provider {
 	case "jaeger":
 		src = jaeger.New(client)
+	case "tempo":
+		src = tempo.New(client)
 	default:
 		return errors.New("unsupported datasource.provider")
 	}
