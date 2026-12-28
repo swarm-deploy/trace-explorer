@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [build, lint, test]
+        target: [build, lint, test, verify-api]
     steps:
       - uses: actions/checkout@v6
         with:
