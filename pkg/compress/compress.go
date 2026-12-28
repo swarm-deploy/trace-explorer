@@ -43,7 +43,7 @@ type Stats struct {
 type Result struct {
 	// JSON is a complete UTF-8 object.
 	JSON []byte
-	// SpanIDs maps each displayed row to its original or representative ID.
+	// SpanIDs maps row and parent references to original or representative IDs.
 	SpanIDs map[uint32]string
 	// Stats matches the counters embedded in JSON.
 	Stats Stats
@@ -152,18 +152,20 @@ func (t *trace) plan(profile string) []row {
 		n := t.nodes[i]
 		r := row{n: n}
 		switch {
-		case n.important() && (n.e.Diagnosis != "" || n.e.Exception):
+		case n.failed() && (n.e.Diagnosis != "" || n.e.Exception):
 			r.tier = 0
-		case n.important():
+		case n.failed():
 			r.tier = 1
-		case paths[n] && profile != "summary":
+		case n.important():
 			r.tier = 2
-		case n.slow:
+		case paths[n] && profile != "summary":
 			r.tier = 3
+		case n.slow:
+			r.tier = 4
 		case profile != "compact":
 			continue
 		default:
-			r.tier = 4
+			r.tier = 5
 			if g := group(t.nodes[i:]); g != nil {
 				r.group = g
 				i += g.Count - 1
@@ -172,7 +174,7 @@ func (t *trace) plan(profile string) []row {
 		rows = append(rows, r)
 	}
 	slices.SortStableFunc(rows, func(a, b row) int {
-		if a.tier == 3 && b.tier == 3 {
+		if a.tier == 4 && b.tier == 4 {
 			return cmp.Compare(b.n.duration(), a.n.duration())
 		}
 		return cmp.Compare(a.tier, b.tier)
@@ -189,7 +191,7 @@ func (r row) encode(t *trace) json.RawMessage {
 		parent = n.parent
 	}
 	fields := []any{n.ref, parent, n.service, SafeName(n.s.Name), strings.TrimPrefix(n.s.Kind.String(), "SPAN_KIND_"), n.s.StartTimeUnixNano - t.start, n.duration(), n.status()}
-	if r.tier < 4 || r.group != nil || n.orphan || n.cycle || len(n.s.Events)+len(n.s.Links) > 0 {
+	if r.tier < 5 || r.group != nil || n.orphan || n.cycle || len(n.s.Events)+len(n.s.Links) > 0 {
 		fields = append(fields, annotation{n.id, n.slow, n.cycle, n.orphan, r.group, n.e})
 	}
 	raw, _ := json.Marshal(fields)
@@ -239,11 +241,13 @@ func Compress(data *otlp.TracesData, options Options) (Result, error) {
 		return Result{}, ErrBudget
 	}
 	used := 0
-	accepted := 0
-	for i, r := range rows {
+	initialStats, _ := json.Marshal(v.Stats)
+	fixed := len(empty) - len(initialStats)
+	selected := rows[:0]
+	for _, r := range rows {
 		raw := r.encode(t)
 		size := used + len(raw)
-		if i > 0 {
+		if len(selected) > 0 {
 			size++
 		}
 		stats := v.Stats
@@ -258,26 +262,27 @@ func Compress(data *otlp.TracesData, options Options) (Result, error) {
 		if r.n.failed() {
 			stats.HiddenErrors--
 		}
-		stats.Truncated = i+1 < len(rows)
+		stats.Truncated = len(selected)+1 < len(rows)
 		if len(empty)+size+32 > budget {
-			candidate := v
-			candidate.Stats = stats
-			encoded, _ := json.Marshal(candidate)
-			if len(encoded)+size > budget {
-				break
+			encoded, _ := json.Marshal(stats)
+			if fixed+len(encoded)+size > budget {
+				// A large event list must not suppress smaller failures.
+				continue
 			}
 		}
 		v.Stats = stats
-		rows[i].raw = raw
+		r.raw = raw
+		selected = append(selected, r)
 		used = size
-		accepted++
 	}
-	v.Truncated = accepted < len(rows)
-	selected := rows[:accepted]
+	v.Truncated = len(selected) < len(rows)
 	slices.SortFunc(selected, func(a, b row) int { return cmp.Compare(a.n.ref, b.n.ref) })
-	ids := make(map[uint32]string, accepted)
+	ids := make(map[uint32]string, len(selected))
 	for _, r := range selected {
 		ids[r.n.ref] = r.n.id
+		if parent := t.ids[r.n.parent]; parent != nil {
+			ids[parent.ref] = parent.id
+		}
 		v.Rows = append(v.Rows, r.raw)
 	}
 	raw, err := json.Marshal(v)

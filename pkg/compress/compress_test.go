@@ -41,7 +41,7 @@ func project(t testing.TB, d *otlp.TracesData, o compress.Options) compress.Resu
 		t.Fatal(err)
 	}
 	s := r.Stats
-	if !json.Valid(r.JSON) || s.SourceSpans != s.IndividualSpans+s.OmittedSpans+s.GroupedSourceSpans || len(r.SpanIDs) != s.IndividualSpans+s.GroupRows {
+	if !json.Valid(r.JSON) || s.SourceSpans != s.IndividualSpans+s.OmittedSpans+s.GroupedSourceSpans || len(r.SpanIDs) < s.IndividualSpans+s.GroupRows || len(r.SpanIDs) > s.SourceSpans {
 		t.Fatalf("inconsistent result %+v", s)
 	}
 	if bytes.Contains(r.JSON, []byte(testtrace.Secret)) || bytes.Contains(r.JSON, []byte("INSERT INTO")) {
@@ -201,5 +201,58 @@ func BenchmarkCompress(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestBudgetKeepsSmallerFailuresAndResolvesParents(t *testing.T) {
+	d := sample(3)
+	db := d.ResourceSpans[1].ScopeSpans[0].Spans[1]
+	for range 7 {
+		db.Events = append(db.Events, &otlp.Span_Event{Name: strings.Repeat("x-", 45)})
+	}
+	r := project(t, d, compress.Options{MaxBytes: 900})
+	if !r.Stats.Truncated || r.Stats.HiddenErrors != 1 || !bytes.Contains(r.JSON, []byte("500")) || len(r.JSON) > 900 {
+		t.Fatal(string(r.JSON))
+	}
+
+	r = project(t, sample(3), compress.Options{MaxBytes: 800})
+	var view struct{ Rows [][]any }
+	if err := json.Unmarshal(r.JSON, &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Rows) != 1 || r.SpanIDs[uint32(view.Rows[0][1].(float64))] != "2222222222222222" {
+		t.Fatalf("unresolved parent in %s, table %v", r.JSON, r.SpanIDs)
+	}
+}
+
+func TestSensitiveNamesAndUnrelatedNumbers(t *testing.T) {
+	d := sample(3)
+	db := d.ResourceSpans[1].ScopeSpans[0].Spans[1]
+	db.Name = "SELECT 123456"
+	db.Events = []*otlp.Span_Event{{Name: "Basic dXNlcjpwYXNz"}}
+	db.Status.Message = "failed request 12350299"
+	db.Attributes = nil
+	detail, _, err := compress.Details(d, []string{testtrace.DBSpan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{detail, project(t, d, compress.Options{}).JSON} {
+		for _, bad := range []string{"123456", "dXNlcjpwYXNz", "NOT NULL"} {
+			if bytes.Contains(data, []byte(bad)) {
+				t.Errorf("unexpected %q in %s", bad, data)
+			}
+		}
+	}
+}
+
+func TestStatusSignalsSurviveGrouping(t *testing.T) {
+	d := sample(30)
+	root := d.ResourceSpans[0].ScopeSpans[0].Spans[0]
+	for _, sp := range d.ResourceSpans[1].ScopeSpans[0].Spans[2:] {
+		sp.Attributes = root.Attributes[:1]
+	}
+	r := project(t, d, compress.Options{})
+	if r.Stats.GroupRows != 0 || bytes.Count(r.JSON, []byte("http.response.status_code")) != 28 || !bytes.Contains(r.JSON, []byte(`"errors":3`)) {
+		t.Fatal(string(r.JSON))
 	}
 }

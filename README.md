@@ -36,12 +36,14 @@ return err
 indicates budget loss. Profiles can deliberately omit spans. The budget covers
 the whole UTF-8 object, including these fields. Zero selects 32 KiB. Above
 1 MiB or 10,000 spans the library returns ErrLimit. A budget too small for
-the envelope returns ErrBudget. A row that cannot fit stops selection.
-Exception diagnostics take priority over other errors, ancestors, slow spans
-and secondary branches.
+the envelope returns ErrBudget. Oversized rows are skipped so smaller
+errors can still fit. Failed spans take priority, followed by diagnostic
+signals, ancestors, slow spans and secondary branches. HTTP 4xx/5xx and
+nonzero gRPC codes remain visible even without an explicit ERROR status.
 
 Keep `result.SpanIDs` with that result to resolve numeric references to the
-original hex IDs. Never reuse numbers across reads. Error, slow and group
+original hex IDs, including parents omitted from the rows. Never reuse
+numbers across reads. Error, slow and group
 rows include an original ID directly. Pass up to 16 original IDs to
 `compress.Details`. Diagnostics keep a small attribute allowlist and up to
 eight events and links each per span. Free-form messages are reduced to known

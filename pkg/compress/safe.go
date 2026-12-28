@@ -15,7 +15,7 @@ import (
 
 var (
 	namePattern = regexp.MustCompile(`^[a-zA-Z0-9_./{}:* -]{1,96}$`)
-	sensitive   = regexp.MustCompile(`(?i)secret|token|password|cookie|authorization|bearer|://|api[-_ ]?key|[a-z0-9]{28}|\b(select|update|delete|insert|alter|drop|create|exec)\s+.*\s+`)
+	sensitive   = regexp.MustCompile(`(?i)secret|token|password|cookie|authorization|bearer|\b(basic|select|exec)\s+|://|api[-_ ]?key|[a-z0-9]{28}|\b(update|delete|insert|alter|drop|create)\s+.*\s+`)
 )
 
 // SafeName permits short identifiers and route templates, rejecting credentials,
@@ -30,13 +30,21 @@ func SafeName(s string) string {
 	return s
 }
 
+var (
+	notNull = regexp.MustCompile(`\bnot[- ]null\b|\bsqlstate[ :=]*23502\b|^23502$`)
+	unique  = regexp.MustCompile(`\bunique constraint\b|\bsqlstate[ :=]*23505\b|^23505$`)
+)
+
 // Never forward free-form status/exception messages, including database values.
 func diagnosis(s string) string {
+	if s == "" {
+		return ""
+	}
 	s = strings.ToLower(s)
 	switch {
-	case strings.Contains(s, "not null") || strings.Contains(s, "not-null") || strings.Contains(s, "23502"):
+	case notNull.MatchString(s):
 		return "NOT NULL constraint"
-	case strings.Contains(s, "unique constraint") || strings.Contains(s, "23505"):
+	case unique.MatchString(s):
 		return "unique constraint"
 	case strings.Contains(s, "foreign key constraint"):
 		return "foreign key constraint"

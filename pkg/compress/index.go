@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -35,7 +36,25 @@ func (n *node) status() string {
 }
 func (n *node) failed() bool { return n.s.GetStatus().GetCode() == otlp.Status_STATUS_CODE_ERROR }
 func (n *node) important() bool {
-	return n.failed() || n.e.Exception || n.e.Diagnosis != "" || n.e.Attributes["error.type"] != ""
+	a := n.e.Attributes
+	if n.failed() || n.e.Exception || n.e.Diagnosis != "" {
+		return true
+	}
+	if len(a) == 0 {
+		return false
+	}
+	if a["error.type"] != "" || a["error.message"] != "" {
+		return true
+	}
+	// Protocol failures are evidence even when OTel status is unset.
+	// Only explicit ERROR status increments the failure counters.
+	for _, key := range []string{"http.response.status_code", "http.status_code"} {
+		if code, _ := strconv.Atoi(a[key]); code >= 400 && code <= 599 {
+			return true
+		}
+	}
+	code, _ := strconv.Atoi(a["rpc.grpc.status_code"])
+	return code != 0
 }
 
 type trace struct {
