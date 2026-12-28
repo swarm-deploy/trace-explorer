@@ -1,0 +1,44 @@
+name: trace-explorer-tempo
+
+services:
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - "../../internal/tempo/testdata/tempo.yaml:/etc/tempo.yaml:ro"
+
+  trace-explorer:
+    build: ../..
+    command: ["--config", "/trace.yaml"]
+    depends_on: [tempo]
+    configs:
+      - source: explorer
+        target: /trace.yaml
+    # No authentication. Keep MCP local and gRPC inside this Compose network.
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  seed:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.156.0
+    profiles: [demo]
+    depends_on: [tempo]
+    command:
+      - traces
+      - --service=checkout
+      - --traces=5
+      - --status-code=Error
+      - --otlp-http
+      - --otlp-insecure
+      - --otlp-endpoint=tempo:4318
+
+configs:
+  explorer:
+    content: |
+      grpc:
+        address: ":9090"
+      mcp:
+        enabled: true
+        address: ":8080"
+      datasource:
+        provider: tempo
+        endpoint: http://tempo:3200

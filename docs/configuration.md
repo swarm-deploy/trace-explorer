@@ -1,0 +1,57 @@
+# Connect Trace Explorer to a backend
+
+Send your application's OTLP data to your tracing backend. Point Trace
+Explorer at that backend's **query endpoint**. Each instance reads from
+one source. To query two sources, run a separate instance for each.
+
+## Run with an existing backend
+
+Save this as `trace.yaml` for a local binary that reads from VictoriaTraces
+on the same host. For other sources, change both fields under `datasource`
+using the [endpoint table](../README.md#use-your-own-backend).
+
+```yaml
+grpc:
+  address: "127.0.0.1:9090"
+mcp:
+  enabled: true
+  address: "127.0.0.1:8080"
+datasource:
+  provider: tempo
+  endpoint: http://127.0.0.1:10428/select/tempo
+```
+
+Start the [built binary](../CONTRIBUTING.md) with
+`./bin/trace-explorer --config trace.yaml`. Run the
+[service list request](../README.md#quick-start) to check connectivity.
+A successful request can return an empty list if no services are visible.
+Starting the process alone does not test the backend connection.
+
+| Setting | Behavior |
+| --- | --- |
+| `grpc.address` | Required TCP listener. gRPC is always enabled. |
+| `mcp.enabled` | Defaults to `false`. Omit the entire `mcp` block for gRPC alone. |
+| `mcp.address` | Defaults to `127.0.0.1:8080` when enabled. The HTTP path is always `/mcp`. |
+| `datasource.provider` | Required. Use `jaeger` or `tempo`. VictoriaTraces uses `tempo`. |
+| `datasource.endpoint` | Required HTTP(S) base URL. Keep any path prefix. Credentials, query strings and fragments are rejected. Redirects are not followed. |
+
+Use one YAML document. Unknown keys fail startup. Restart after editing.
+On SIGINT or SIGTERM the service allows up to five seconds for active requests.
+
+## Run in Docker
+
+In the [Compose example](../docker-compose.yml), change the inline
+`configs.explorer.content` to use your backend's address. When connecting
+to an existing backend, remove the demo storage service, its `depends_on`
+entry and `seed`. Join the backend's network if you use its service name.
+
+- Inside a container, `127.0.0.1` means the container itself. Use `:9090`
+  and, if enabled, `:8080` for clients on the same private Docker network.
+  They can reach `trace-explorer:9090` and `http://trace-explorer:8080/mcp`.
+- For a file mount, make the file readable by UID 65532 and mount it
+  read-only at the path passed to `--config`. See the [gRPC-only Jaeger
+  configuration](../jaeger.example.yaml).
+- Neither listener implements TLS or client authentication. Any gRPC
+  client can read raw OTLP. Limit access to trusted clients. For remote
+  use, enforce authentication and TLS at a proxy and prevent direct access
+  to the listeners. Trace Explorer needs no Docker socket.

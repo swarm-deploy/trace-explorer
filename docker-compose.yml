@@ -1,0 +1,43 @@
+name: trace-explorer-victoria
+
+services:
+  victoria-traces:
+    image: victoriametrics/victoria-traces:v0.13.0
+    command: ["-storageDataPath=/tmp/vt"]
+
+  trace-explorer:
+    build: .
+    command: ["--config", "/trace.yaml"]
+    depends_on: [victoria-traces]
+    configs:
+      - source: explorer
+        target: /trace.yaml
+    # No authentication. Keep MCP local and gRPC inside this Compose network.
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  seed:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.156.0
+    profiles: [demo]
+    depends_on: [victoria-traces]
+    command:
+      - traces
+      - --service=checkout
+      - --traces=5
+      - --status-code=Error
+      - --otlp-http
+      - --otlp-insecure
+      - --otlp-endpoint=victoria-traces:10428
+      - --otlp-http-url-path=/insert/opentelemetry/v1/traces
+
+configs:
+  explorer:
+    content: |
+      grpc:
+        address: ":9090"
+      mcp:
+        enabled: true
+        address: ":8080"
+      datasource:
+        provider: tempo
+        endpoint: http://victoria-traces:10428/select/tempo

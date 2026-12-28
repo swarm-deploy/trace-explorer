@@ -21,6 +21,17 @@ implementation status.
   `actionlint` when available. Report what passed, what failed and any skipped
   checks with reasons.
 
+## Documentation
+
+- Use `.ai/skills/docs-sync/SKILL.md` for documentation tasks, PR reviews
+  and before finishing changes to user-visible behavior or architectural
+  contracts, even if the diff contains no Markdown. Check both kinds of impact.
+- Keep audits and PR reviews read-only. For implementation, update affected
+  pages and examples within the requested scope.
+- Keep user guidance in `README.md` and `docs/`. Reserve `docs/architecture/`
+  for maintainers. Apply the shared documentation rule and the rule for
+  the intended audience to each page.
+
 ## Commits and pull requests
 
 - Use Conventional Commits for commit messages and PR titles, with a concise
