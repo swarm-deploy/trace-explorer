@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func TestReadV2(t *testing.T) {
 		code codes.Code
 	}{
 		{"empty body", "", codes.Unavailable},
+		{"error alongside empty trace", `{"trace":{},"error":"private text"}`, codes.Unavailable},
 		{"invalid document", `{"error":"private text"}`, codes.Unavailable},
 		{"Tempo miss", `{"trace":{}}`, codes.NotFound},
 		{"VictoriaTraces miss", `{"trace":{"resourceSpans":[]}}`, codes.NotFound},
@@ -122,5 +124,60 @@ func TestDiscoveryLimit(t *testing.T) {
 	values, partial, err := r.Operations(t.Context(), "store", 1)
 	if err != nil || !partial || !slices.Equal(values, []string{"buy"}) {
 		t.Fatalf("got %v partial=%v err=%v", values, partial, err)
+	}
+}
+
+func TestDiscoveryCompleteness(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		partial bool
+		code    codes.Code
+	}{
+		{"incomplete jobs", `{"tagValues":[{"type":"string","value":"db"}],"metrics":{"totalJobs":3,"completedJobs":1}}`, true, codes.OK},
+		{"complete jobs", `{"tagValues":[{"type":"string","value":"db"}],"metrics":{"totalJobs":2,"completedJobs":2}}`, false, codes.OK},
+		{"missing tag", `{"tagValues":[null]}`, false, codes.Unavailable},
+		{"error", `{"error":"private text","tagValues":[]}`, false, codes.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := source(t, "api/v2/search/tag/resource.service.name/values", url.Values{"limit": {"4"}}, tc.body)
+			names, partial, err := r.Services(t.Context(), 4)
+			if status.Code(err) != tc.code || partial != tc.partial || tc.code == codes.OK && !slices.Equal(names, []string{"db"}) {
+				t.Fatalf("got %v partial=%v err=%v", names, partial, err)
+			}
+		})
+	}
+}
+
+func TestSearchPage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		count   int
+		partial bool
+		code    codes.Code
+	}{
+		{"no candidates", `{"traces":[]}`, 0, false, codes.OK},
+		{"error", `{"traces":[],"error":"private text"}`, 0, false, codes.Unavailable},
+		{"oversized source list", `{"traces":[{"traceID":"1"},` + strings.Repeat(`{"traceID":"2"},`, 10000) + `{"traceID":"3"}]}`, 1, true, codes.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := source(t, "api/search", url.Values{"start": {"100"}, "end": {"110"}, "limit": {"1"}, "q": {`{ resource.service.name = "db" }`}}, tc.body)
+			in := request()
+			in.Limit = 1
+			rows, partial, err := r.Search(t.Context(), in)
+			if status.Code(err) != tc.code || partial != tc.partial || len(rows) != tc.count {
+				t.Fatalf("got %v partial=%v err=%v", rows, partial, err)
+			}
+		})
+	}
+}
+
+func TestSpanCountLimit(t *testing.T) {
+	body := `{"trace":{"resourceSpans":[{"scopeSpans":[{"spans":[` + strings.Repeat(`{},`, 10000) + `{}]}]}]}}`
+	r := source(t, "api/v2/traces/"+traceID, url.Values{"span_pruning": {"false"}}, body)
+	data, _, err := r.Trace(t.Context(), traceID)
+	if data != nil || status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("expected span limit, got %v", err)
 	}
 }

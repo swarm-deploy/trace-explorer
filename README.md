@@ -224,8 +224,11 @@ All three versions were exercised live. Jaeger rejects conflicting exact
 values for a shared key across scopes. The [Tempo API](https://grafana.com/docs/tempo/latest/api_docs/) and
 [VictoriaTraces subset](https://docs.victoriametrics.com/victoriatraces/querying/)
 share a single adapter. It requests ordinary JSON with `span_pruning=false`.
-Search uses one TraceQL selector with scoped string equality. For compatibility
-with both tested versions it uses `name`, `status` and `traceDuration`.
+Search uses one TraceQL selector with scoped string equality. Both versions
+support `name`, `status` and `traceDuration`. Equality compares the stored
+value. For example, an OTLP integer attribute with value 52 came back as
+a string on VictoriaTraces and matched the string filter `"52"`. Tempo
+preserved the integer type and did not match that string filter.
 The two endpoints use whole Unix seconds for window bounds. A fractional bound
 or a bound outside 1–4294967295 returns `Unimplemented`. Use e.g.
 `2026-01-02T03:04:05Z`. The duration filter uses nanoseconds, while search
@@ -238,7 +241,11 @@ dots, underscores, colons, slashes and hyphens. Other forms return
 `Unimplemented` because malformed discovery filters can be ignored upstream.
 Discovery uses the source's default time range. Missing traces can return
 HTTP 200 with an empty trace object or an empty resource list, both mapped
-to `NotFound`. Invalid or empty HTTP bodies fail with `Unavailable`.
+to `NotFound`. Invalid or empty HTTP bodies and explicit error envelopes
+fail with `Unavailable`. Search and discovery mark results `PARTIAL` when
+the source reports unfinished jobs or the requested limit is reached.
+The adapter decodes at most the requested number of rows and checks the
+span limit before allocating OTLP span objects.
 
 ### Reproduce the Tempo compatibility checks
 

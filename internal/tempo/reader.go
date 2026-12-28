@@ -2,6 +2,7 @@
 package tempo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/swarm-deploy/trace-explorer/internal/otlpjson"
 	"github.com/swarm-deploy/trace-explorer/internal/sourcehttp"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 )
@@ -37,8 +39,9 @@ func (r *Reader) Trace(ctx context.Context, id string) (*otlp.TracesData, bool, 
 	var response struct {
 		Trace  json.RawMessage
 		Status json.RawMessage
+		Error  *json.RawMessage
 	}
-	if json.Unmarshal(data, &response) != nil || len(response.Trace) == 0 || string(response.Trace) == "null" {
+	if json.Unmarshal(data, &response) != nil || response.Error != nil || len(response.Trace) == 0 || string(response.Trace) == "null" {
 		return nil, false, invalidResponse()
 	}
 	partial := false
@@ -49,6 +52,9 @@ func (r *Reader) Trace(ctx context.Context, id string) (*otlp.TracesData, bool, 
 		partial = true
 	default:
 		return nil, false, invalidResponse()
+	}
+	if err := otlpjson.CheckSpans(ctx, response.Trace, otlpjson.MaxSpans); err != nil {
+		return nil, false, err
 	}
 	var out otlp.TracesData
 	// Both backends use proto JSON (base64 bytes, named enums, decimal strings).
@@ -80,6 +86,37 @@ func queryError(err error) error {
 
 func invalidResponse() error {
 	return status.Error(codes.Unavailable, "invalid response from Tempo")
+}
+
+// The search and tag-value endpoints both expose completedJobs and
+// totalJobs. Keep explicit source failures distinct from empty pages.
+type pageMetadata struct {
+	Error   *json.RawMessage
+	Metrics struct{ TotalJobs, CompletedJobs uint32 }
+}
+
+// decodePage limits allocation even if the source ignores the requested limit.
+// The outer unmarshal has already validated the syntax of the entire array.
+func decodePage[T any](ctx context.Context, meta pageMetadata, raw json.RawMessage, limit int) ([]T, bool, error) {
+	if meta.Error != nil || len(raw) == 0 || raw[0] != '[' {
+		return nil, false, invalidResponse()
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return nil, false, invalidResponse()
+	}
+	rows := make([]T, 0, limit)
+	for len(rows) < limit && dec.More() {
+		if err := ctx.Err(); err != nil {
+			return nil, false, status.FromContextError(err).Err()
+		}
+		var row T
+		if dec.Decode(&row) != nil {
+			return nil, false, invalidResponse()
+		}
+		rows = append(rows, row)
+	}
+	return rows, meta.Metrics.CompletedJobs < meta.Metrics.TotalJobs || len(rows) == limit, nil
 }
 
 type searchResult struct {
@@ -133,18 +170,18 @@ func (r *Reader) Search(ctx context.Context, in *pb.SearchTracesRequest) ([]*pb.
 		return nil, false, queryError(err)
 	}
 	var response struct {
-		Traces  []searchResult
-		Metrics struct{ TotalJobs, CompletedJobs uint32 }
+		pageMetadata
+		Traces json.RawMessage
 	}
-	if json.Unmarshal(data, &response) != nil || response.Traces == nil {
+	if json.Unmarshal(data, &response) != nil {
 		return nil, false, invalidResponse()
 	}
-	partial := response.Metrics.CompletedJobs < response.Metrics.TotalJobs || len(response.Traces) >= int(in.Limit)
-	out := make([]*pb.TraceSummary, 0, min(len(response.Traces), int(in.Limit)))
-	for _, match := range response.Traces {
-		if len(out) == int(in.Limit) {
-			break
-		}
+	rows, partial, err := decodePage[searchResult](ctx, response.pageMetadata, response.Traces, int(in.Limit))
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]*pb.TraceSummary, 0, len(rows))
+	for _, match := range rows {
 		item, err := match.summary()
 		if err != nil {
 			return nil, false, err
@@ -181,19 +218,27 @@ func (r *Reader) values(ctx context.Context, tag, q string, limit int) ([]string
 		return nil, false, queryError(err)
 	}
 	var response struct {
-		TagValues []struct{ Type, Value string }
+		pageMetadata
+		TagValues json.RawMessage
 	}
-	if json.Unmarshal(data, &response) != nil || response.TagValues == nil {
+	if json.Unmarshal(data, &response) != nil {
 		return nil, false, invalidResponse()
 	}
-	out := make([]string, 0, min(limit, len(response.TagValues)))
-	for _, item := range response.TagValues {
+	type tagValue struct{ Type, Value string }
+	rows, partial, err := decodePage[tagValue](ctx, response.pageMetadata, response.TagValues, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, item := range rows {
+		if item.Type == "" {
+			return nil, false, invalidResponse()
+		}
 		if item.Type == "string" && item.Value != "" {
 			out = append(out, item.Value)
-			if len(out) == limit {
-				break
-			}
+		} else {
+			partial = true
 		}
 	}
-	return out, len(response.TagValues) >= limit, nil
+	return out, partial, nil
 }
