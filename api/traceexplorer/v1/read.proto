@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package traceexplorer.v1;
+option go_package = "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1;tracev1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/duration.proto";
+import "opentelemetry/proto/trace/v1/trace.proto";
+
+// Read-only. Raw GetTrace is for trusted programmatic clients only.
+service TraceReadService {
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
+  rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
+  rpc GetCompressedTrace(GetCompressedTraceRequest) returns (GetCompressedTraceResponse);
+  rpc GetSpanDetails(GetSpanDetailsRequest) returns (GetSpanDetailsResponse);
+  rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
+  rpc ListOperations(ListOperationsRequest) returns (ListOperationsResponse);
+}
+
+enum Completeness {
+  UNKNOWN = 0;
+  PARTIAL = 1;
+  COMPLETE = 2;
+}
+
+enum Profile {
+  PROFILE_UNSPECIFIED = 0; // COMPACT
+  SUMMARY = 1;
+  COMPACT = 2;
+  ERRORS = 3;
+}
+
+// Require service and both UTC timestamps. All predicates except trace
+// duration refer to a single span and its resource. Attribute matches are exact.
+message SearchTracesRequest {
+  string service_name = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  string operation_name = 4;
+  bool errors_only = 5;
+  google.protobuf.Duration min_duration = 6;
+  map<string,string> resource_attributes = 7;
+  map<string,string> span_attributes = 8;
+  uint32 limit = 9;
+}
+
+message TraceSummary {
+  string trace_id = 1;
+  google.protobuf.Timestamp start_time = 2;
+  google.protobuf.Duration duration = 3;
+  string root_service = 4;
+  string root_operation = 5;
+}
+
+message SearchTracesResponse {
+  repeated TraceSummary traces = 1;
+  Completeness completeness = 2;
+}
+
+message GetTraceRequest { string trace_id = 1; }
+message GetTraceResponse {
+  opentelemetry.proto.trace.v1.TracesData data = 1;
+  Completeness completeness = 2;
+}
+
+message GetCompressedTraceRequest {
+  string trace_id = 1;
+  Profile profile = 2;
+  uint32 max_bytes = 3;
+}
+
+message GetCompressedTraceResponse {
+  bytes json = 1; // UTF-8 object including source completeness and counters
+  Completeness completeness = 2;
+  bool truncated = 3;
+  map<uint32,string> span_ids = 4; // Local row reference to original ID, scoped to this result
+}
+
+message GetSpanDetailsRequest {
+  string trace_id = 1;
+  repeated string span_ids = 2; // Original 16-digit hex IDs only
+}
+
+message GetSpanDetailsResponse {
+  bytes json = 1; // Safe UTF-8 object with trace_id and spans
+  Completeness completeness = 2;
+  repeated string missing_span_ids = 3;
+}
+
+message ListServicesRequest { uint32 limit = 1; }
+message ListServicesResponse {
+  repeated string services = 1;
+  Completeness completeness = 2;
+}
+
+message ListOperationsRequest {
+  string service_name = 1;
+  uint32 limit = 2;
+}
+message ListOperationsResponse {
+  repeated string operations = 1;
+  Completeness completeness = 2;
+}

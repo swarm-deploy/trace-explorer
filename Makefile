@@ -9,6 +9,7 @@ build:
 
 test:
 	go test -race ./...
+	go -C pkg/grpc-api test -race ./...
 
 $(GOLANGCI_LINT):
 	GOBIN="$(dir $@)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINT_VERSION)
@@ -16,7 +17,16 @@ $(GOLANGCI_LINT):
 lint: $(GOLANGCI_LINT)
 	go mod tidy -diff
 	go vet ./...
+	go -C pkg/grpc-api mod tidy -diff
+	go -C pkg/grpc-api vet ./...
 	$(GOLANGCI_LINT) run
 	$(GOLANGCI_LINT) fmt --diff
 
 check: build lint test
+
+.PHONY: generate verify-api
+generate:
+	sh scripts/generate.sh
+
+verify-api: generate
+	test -z "$$(git status --porcelain -- pkg/grpc-api)"
