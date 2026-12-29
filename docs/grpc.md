@@ -12,8 +12,8 @@ Set a deadline and use `grpc.MaxCallRecvMsgSize(16 << 20)` for large reads.
 
 | RPC | Input | Result |
 | --- | --- | --- |
-| `ListServices` | Optional limit | Service names |
-| `ListOperations` | Service name and optional limit | Operations in that service |
+| `ListServices` | Optional limit and offset | Service names |
+| `ListOperations` | Service name, optional limit and offset | Operations in that service |
 | `SearchTraces` | Service, UTC interval and optional filters | Candidates with trace IDs |
 | `GetCompressedTrace` | Trace ID, optional profile and byte limit | [JSON view](compression.md), row reference map and truncation flag |
 | `GetSpanDetails` | Trace ID and 1–16 original span IDs | JSON details and missing IDs |
@@ -27,18 +27,20 @@ Embedding them as a string adds an extra layer of quoting.
 
 Use [the same time window and matching rules](backends.md#understand-search-results)
 as MCP. List and search RPCs default to 20 results when `limit` is zero.
-The maximum is 100. Where supported, `min_duration` accepts 0 through 24 hours.
+For service and operation discovery, set `offset` to the number of names
+already read. A partial page can also indicate incomplete source data.
+Discovery is a fresh query on each request. Names can change between pages.
 
-Names, attribute keys and values each allow up to 256 bytes. Combine at
-most 16 span and resource attribute filters. Keys start with a letter,
-digit or underscore and can also contain dots, slashes and hyphens. Use
-operation labels such as `POST /orders/{id}` and exact values such as
-`docker.swarm.service.name=api_checkout`.
+Use exact values in `span_attributes` and `resource_attributes`. Each map
+contains text. For a numeric HTTP status, send `"http.response.status_code": "500"`
+and set that key to `"int"` in `span_attribute_types`. The corresponding
+resource field is `resource_attribute_types`. Supported types are `string`
+(default), `bool`, `int` and `double`. Go tools can use `AttributeFilters`
+to convert JSON scalars while preserving integer precision.
 
-Filters can appear in backend request URLs and tool results. Never include
-private values. Validation rejects recognizable credentials, endpoints, raw
-queries and sensitive keys such as cookies, authorization headers and SQL
-statements. It cannot detect every secret.
+Names and filters pass through without content filtering. Values can appear
+in backend request URLs and tool results. The backend determines which
+attribute keys and intervals it supports.
 
 ## Errors
 
@@ -50,7 +52,7 @@ whole. A smaller output budget only affects the compressed view.
 | Status | What to check |
 | --- | --- |
 | `InvalidArgument` | IDs, required fields, timestamps or malformed filters |
-| `ResourceExhausted` | Count, size or interval limit, or a JSON budget too small for the result envelope |
+| `ResourceExhausted` | Count or size limit, or a JSON budget too small for the result envelope |
 | `Unimplemented` | A [backend restriction](backends.md), such as a minimum trace duration on Jaeger |
 | `NotFound` | No trace with this ID. An empty search succeeds with zero candidates. |
 | `Unavailable` | Backend connectivity, query path or malformed source data |

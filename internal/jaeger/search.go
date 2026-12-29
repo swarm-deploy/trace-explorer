@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -82,9 +83,15 @@ func summarize(data *otlp.TracesData, in *pb.SearchTracesRequest, partial bool) 
 	all := map[string]*candidate{}
 	var order []string
 	for _, rs := range data.ResourceSpans {
-		resource := attributes(rs.GetResource().GetAttributes())
-		service := resource["service.name"]
-		eligible := service == in.ServiceName && mapsContained(resource, in.ResourceAttributes)
+		resource := rs.GetResource().GetAttributes()
+		service := ""
+		for _, kv := range resource {
+			if kv.GetKey() == "service.name" {
+				service = kv.GetValue().GetStringValue()
+				break
+			}
+		}
+		eligible := service == in.ServiceName && matchAttributes(resource, in.ResourceAttributes, in.ResourceAttributeTypes)
 		for _, ss := range rs.ScopeSpans {
 			for _, sp := range ss.Spans {
 				id := hex.EncodeToString(sp.TraceId)
@@ -139,31 +146,22 @@ func matches(in *pb.SearchTracesRequest, sp *otlp.Span) bool {
 	return !start.Before(in.From.AsTime()) && start.Before(in.To.AsTime()) &&
 		(in.OperationName == "" || sp.Name == in.OperationName) &&
 		(!in.ErrorsOnly || sp.GetStatus().GetCode() == otlp.Status_STATUS_CODE_ERROR) &&
-		(len(in.SpanAttributes) == 0 || mapsContained(attributes(sp.Attributes), in.SpanAttributes))
+		matchAttributes(sp.Attributes, in.SpanAttributes, in.SpanAttributeTypes)
 }
 
-func mapsContained(actual, expected map[string]string) bool {
-	for key, value := range expected {
-		if actual[key] != value {
-			return false
-		}
+func matchAttributes(entries []*common.KeyValue, expected, types map[string]string) bool {
+	if len(expected) == 0 {
+		return true
 	}
-	return true
-}
-
-func attributes(entries []*common.KeyValue) map[string]string {
-	attrs := make(map[string]string, len(entries))
+	matched := make(map[string]bool, len(expected))
 	for _, a := range entries {
-		switch v := a.GetValue().GetValue().(type) {
-		case *common.AnyValue_StringValue:
-			attrs[a.Key] = v.StringValue
-		case *common.AnyValue_IntValue:
-			attrs[a.Key] = strconv.FormatInt(v.IntValue, 10)
-		case *common.AnyValue_BoolValue:
-			attrs[a.Key] = strconv.FormatBool(v.BoolValue)
-		case *common.AnyValue_DoubleValue:
-			attrs[a.Key] = strconv.FormatFloat(v.DoubleValue, 'g', -1, 64)
+		key := a.GetKey()
+		if want, ok := expected[key]; ok {
+			value, kind := diagnostic.AttributeValue(a)
+			if value == want && (types[key] == "" || types[key] == kind) {
+				matched[key] = true
+			}
 		}
 	}
-	return attrs
+	return len(matched) == len(expected)
 }

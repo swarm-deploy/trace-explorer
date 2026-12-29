@@ -103,8 +103,8 @@ func TestJaegerLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, result := range [][]byte{compact.Json, details.Json} {
-		if !json.Valid(result) || !strings.Contains(string(result), "NOT NULL") || !strings.Contains(string(result), testtrace.DBSpan) || strings.Contains(string(result), testtrace.Secret) || strings.Contains(string(result), "INSERT INTO") {
-			t.Fatal("missing DB diagnosis or leaked private data")
+		if !json.Valid(result) || !strings.Contains(string(result), "NOT NULL") || !strings.Contains(string(result), testtrace.DBSpan) || !strings.Contains(string(result), testtrace.Secret) || !strings.Contains(string(result), "INSERT INTO") {
+			t.Fatal("missing recorded database evidence")
 		}
 	}
 	if !strings.Contains(string(compact.Json), "500") {

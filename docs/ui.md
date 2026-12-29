@@ -10,9 +10,10 @@ No assistant or MCP connection is required.
 
 Paste a 32-digit hexadecimal **Trace ID** and choose **Открыть** to go
 straight to a trace. If you have no ID, choose a service and a time
-window from 15 minutes to 24 hours. All search filters are visible
+window from 15 minutes to 30 days. All search filters are visible
 on the main page, including on mobile. You can type a service name.
 
+Use **Ещё сервисы** or **Ещё операции** to load another page of names.
 Open **Операция** and type part of a name to narrow the list. Select the
 exact operation or **Все операции** to clear the filter. Changing the service
 also clears the operation. If the list is incomplete or unavailable, use
@@ -46,7 +47,7 @@ different status.
 - **События** and **Связи** appear when data is present. Follow a link to
   the referenced trace and span. The copy button beside the span timing
   copies a direct link to the current selection.
-- The filter icon beside an eligible text value searches the same service
+- The filter icon beside a string, numeric or boolean value searches the same service
   and time window with that exact span or resource attribute. It clears
   the operation and ERROR filter. Backend restrictions still apply.
 
@@ -54,15 +55,15 @@ different status.
 
 The UI distinguishes a partial source read from omitted details. It reads
 at most 10,000 spans in a trace. The source trace and the browser response
-must each fit within 16 MiB. An oversized trace fails as a whole. Each
-attribute set shows at most 128 entries, with up to 64 events and 64 links
-per span. Dropped entries and excluded keys trigger an omission notice.
+must each fit within 16 MiB. An oversized trace fails as a whole. The inspector
+shows all returned attributes, events and links. A warning indicates values
+dropped before Trace Explorer received the trace.
 
 The browser shows string, numeric and boolean attributes by default,
 including custom keys. For example, **Сеть** and **ID сети** show the
 recorded Swarm network name and ID. A value can be visible even when
 the backend cannot accept its key or value in a search filter.
 
-The [attribute exclusions](compression.md#attribute-values) also apply
-when **Ключи** is on. Custom fields may contain private data. Keep secrets
+[Recorded values](compression.md#attribute-values) can include SQL,
+headers, nested objects and binary data regardless of **Ключи**. Keep secrets
 out of telemetry and share trace links only with authorized readers.

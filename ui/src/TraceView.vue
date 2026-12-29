@@ -60,7 +60,7 @@ const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '
     </div>
   </div>
   <p v-if="trace.completeness === 'PARTIAL'" role="status" class="warning">Источник вернул часть трейса.</p>
-  <p v-if="trace.partialDetails" class="warning">Часть атрибутов, событий или связей скрыта либо пропущена.</p>
+  <p v-if="trace.partialDetails" class="warning">Источник сообщил о пропущенных атрибутах, событиях или связях.</p>
   <p v-if="spanId && !selected" role="alert" class="warning">Запрошенный спан {{ spanId }} отсутствует в трейсе.</p>
   <div class="trace-grid" :class="{ 'has-span': selected }">
     <AppPanel class="waterfall">

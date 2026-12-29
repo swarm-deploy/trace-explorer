@@ -105,17 +105,20 @@ func TestTraceQL(t *testing.T) {
 func TestUnsupportedFiltersNeverRead(t *testing.T) {
 	r := tempo.New(nil)
 	in := request()
-	in.ResourceAttributes = map[string]string{`x = "a" || status`: "error"}
-	if _, _, err := r.Search(t.Context(), in); status.Code(err) != codes.Unimplemented {
-		t.Errorf("attribute key: %v", err)
-	}
-	in = request()
 	in.From.Nanos = 1
 	if _, _, err := r.Search(t.Context(), in); status.Code(err) != codes.Unimplemented {
 		t.Errorf("time precision: %v", err)
 	}
-	if _, _, err := r.Operations(t.Context(), `a"b`, 3); status.Code(err) != codes.Unimplemented {
-		t.Errorf("discovery filter: %v", err)
+}
+
+func TestTypedAndQuotedFilters(t *testing.T) {
+	in := request()
+	in.ResourceAttributes = map[string]string{"swarm-deploy.resource.service.name": "api"}
+	in.SpanAttributes = map[string]string{"retry": "false", "http.response.status_code": "500", "ratio": "1.5", `x = "a" || status`: "error"}
+	in.SpanAttributeTypes = map[string]string{"retry": "bool", "http.response.status_code": "int", "ratio": "double"}
+	r := source(t, "api/search", url.Values{"start": {"100"}, "end": {"110"}, "limit": {"4"}, "q": {`{ resource.service.name = "db" && resource.swarm-deploy.resource.service.name = "api" && span.http.response.status_code = 500 && span.ratio = 1.5 && span.retry = false && span."x = \"a\" || status" = "error" }`}}, `{"traces":[]}`)
+	if _, _, err := r.Search(t.Context(), in); err != nil {
+		t.Fatal(err)
 	}
 }
 

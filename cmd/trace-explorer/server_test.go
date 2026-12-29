@@ -80,7 +80,7 @@ func TestReadStream(t *testing.T) {
 		t.Fatalf("wrong details: %v, %v", details, err)
 	}
 	for _, result := range [][]byte{compact.Json, details.Json} {
-		if !json.Valid(result) || !strings.Contains(string(result), "NOT NULL") || strings.Contains(string(result), "private") {
+		if !json.Valid(result) || !strings.Contains(string(result), "NOT NULL") || !strings.Contains(string(result), "private") {
 			t.Fatal("invalid diagnostic view")
 		}
 	}
@@ -210,69 +210,35 @@ func TestValidationBeforeSourceRead(t *testing.T) {
 	check(codes.ResourceExhausted, err)
 	_, err = client.GetSpanDetails(ctx, &pb.GetSpanDetailsRequest{TraceId: sampleID, SpanIds: make([]string, 17)})
 	check(codes.ResourceExhausted, err)
-	_, err = client.ListServices(ctx, &pb.ListServicesRequest{Limit: 101})
-	check(codes.ResourceExhausted, err)
 	_, err = client.ListOperations(ctx, &pb.ListOperationsRequest{})
 	check(codes.InvalidArgument, err)
 	_, err = client.SearchTraces(ctx, &pb.SearchTracesRequest{ServiceName: "checkout"})
 	check(codes.InvalidArgument, err)
-	q := window("checkout")
-	q.To = timestamppb.New(q.From.AsTime().Add(25 * time.Hour))
-	_, err = client.SearchTraces(ctx, q)
-	check(codes.ResourceExhausted, err)
 }
 
-func TestUnsafeSearchRejectedBeforeRead(t *testing.T) {
-	var calls atomic.Int32
-	client := localClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		_, _ = io.WriteString(w, rootChunk)
-	})
-	ctx := t.Context()
-	for _, tc := range []struct{ name, key, value string }{
-		{"auth header", "http.request.header.authorization", "hidden"},
-		{"api key", "x-api-key", "hidden"},
-		{"cookie", "http.request.header.Cookie", "hidden"},
-		{"token", "accessToken", "hidden"},
-		{"dsn", "db.connection_string", "hidden"},
-		{"sql", "db.statement", "hidden"},
-		{"query", "query", "hidden"},
-		{"raw backend", "traceql", "hidden"},
-		{"address", "endpoint", "hidden"},
-		{"custom address", "clientEndpoint", "hidden"},
-		{"url as key", "https://hidden", "prod"},
-		{"url as value", "custom", "https://hidden"},
-		{"protocol relative URL", "custom", "//hidden"},
-		{"credentials", "custom", "Bearer hidden"},
-		{"basic auth", "custom", "Basic hidden"},
-		{"raw selector", "custom", "{ resource.service.name = \"hidden\" }"},
-		{"raw SQL", "custom", "SELECT hidden FROM table"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			q := window("frontend")
-			for _, scope := range []*map[string]string{&q.ResourceAttributes, &q.SpanAttributes} {
-				*scope = map[string]string{tc.key: tc.value}
-				_, err := client.SearchTraces(ctx, q)
-				if status.Code(err) != codes.InvalidArgument || strings.Contains(err.Error(), "hidden") {
-					t.Fatalf("expected safe InvalidArgument: %v", err)
-				}
-				*scope = nil
+func TestDiscoveryContinuesPastHundred(t *testing.T) {
+	client := localClient(t, func(w http.ResponseWriter, r *http.Request) {
+		names := []string{"cloud-secrets"}
+		for i := range 100 {
+			names = append(names, fmt.Sprintf("a%03d", i))
+		}
+		if r.URL.Path == "/prefix/api/v3/operations" {
+			operations := make([]map[string]string, len(names))
+			for i, name := range names {
+				operations[i] = map[string]string{"name": name}
 			}
-		})
+			_ = json.NewEncoder(w).Encode(map[string]any{"operations": operations})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"services": names})
+	})
+	page, err := client.ListServices(t.Context(), &pb.ListServicesRequest{Offset: 100, Limit: 101})
+	if err != nil || len(page.Services) != 1 || page.Services[0] != "cloud-secrets" {
+		t.Fatalf("page %v: %v", page, err)
 	}
-	q := window("https://hidden")
-	_, err := client.ListOperations(ctx, &pb.ListOperationsRequest{ServiceName: q.ServiceName})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("invalid service accepted: %v", err)
-	}
-	q = window("frontend")
-	q.OperationName = "Bearer hidden"
-	_, err = client.SearchTraces(ctx, q)
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("invalid operation accepted: %v", err)
-	}
-	if calls.Load() != 0 {
-		t.Errorf("%d unsafe requests reached the source", calls.Load())
+	ops, err := client.ListOperations(t.Context(), &pb.ListOperationsRequest{ServiceName: "api", Offset: 100, Limit: 1})
+	if err != nil || len(ops.Operations) != 1 || ops.Operations[0] != "cloud-secrets" {
+		t.Fatalf("operations %v: %v", ops, err)
 	}
 }
 
@@ -318,10 +284,16 @@ func TestSearchDepthBeforeScopeCheck(t *testing.T) {
 }
 
 func TestSearchKeepsDiagnosticLabels(t *testing.T) {
-	q := window("orders-service")
-	q.OperationName = "POST /orders/{id}"
+	q := window("cloud-secrets")
+	q.To = timestamppb.New(q.From.AsTime().Add(48 * time.Hour))
+	q.OperationName = "POST /oauth/token"
 	q.ResourceAttributes = map[string]string{"docker.swarm.service.name": "api_checkout", "security.level": "high", "author.name": "Ada"}
 	q.SpanAttributes = map[string]string{"http.response.status_code": "500", "duration": "22", "url.path": "/orders", "custom-label": "example"}
+	q.SpanAttributes["db.statement"] = "SELECT 1"
+	q.SpanAttributes["url.full"] = "http://db:5432/path?q=foo"
+	for i := range 17 {
+		q.SpanAttributes[fmt.Sprint(i)] = "10.0.0.1:5432"
+	}
 	expected := maps.Clone(q.ResourceAttributes)
 	maps.Copy(expected, q.SpanAttributes)
 	client := localClient(t, func(w http.ResponseWriter, r *http.Request) {

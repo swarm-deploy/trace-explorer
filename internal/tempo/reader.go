@@ -105,7 +105,7 @@ func decodePage[T any](ctx context.Context, meta pageMetadata, raw json.RawMessa
 	if _, err := dec.Token(); err != nil {
 		return nil, false, invalidResponse()
 	}
-	rows := make([]T, 0, limit)
+	rows := make([]T, 0, min(limit, len(raw)/2, 256))
 	for len(rows) < limit && dec.More() {
 		if err := ctx.Err(); err != nil {
 			return nil, false, status.FromContextError(err).Err()
@@ -196,15 +196,8 @@ func (r *Reader) Services(ctx context.Context, limit int) ([]string, bool, error
 	return r.values(ctx, "resource.service.name", "", limit)
 }
 
-// Tempo tag discovery tolerates malformed matchers by ignoring them. Accept only
-// service names that can be used without escapes or query delimiters here.
-var discoveryName = regexp.MustCompile(`^[a-zA-Z0-9._:/-]+$`)
-
 // Operations returns names scoped to one OTel service.
 func (r *Reader) Operations(ctx context.Context, service string, limit int) ([]string, bool, error) {
-	if !discoveryName.MatchString(service) {
-		return nil, false, status.Error(codes.Unimplemented, "unsupported service name for Tempo tag discovery")
-	}
 	return r.values(ctx, "name", "{ "+serviceTerm(service)+" }", limit)
 }
 

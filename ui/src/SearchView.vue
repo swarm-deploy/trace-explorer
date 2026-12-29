@@ -20,6 +20,7 @@ const allOperations = { label: 'Все операции', value: '' }
 const options = [
   { label: '15 минут', value: '15' }, { label: '1 час', value: '60' },
   { label: '6 часов', value: '360' }, { label: '24 часа', value: '1440' },
+  { label: '7 дней', value: '10080' }, { label: '30 дней', value: '43200' },
 ]
 const minutes = ref('60')
 const errorsOnly = ref(false)
@@ -35,10 +36,23 @@ const initial = new AbortController()
 let search: AbortController | undefined
 onUnmounted(() => { initial.abort(); search?.abort() })
 
+const moreServices = ref(false)
+const moreOperations = ref(false)
+const loadingServices = ref(false)
+const loadingOperations = ref(false)
+
+let serviceOffset = 0
+let operationOffset = 0
+
 async function discover() {
+  if (loadingServices.value) return
+  loadingServices.value = true
   try {
-    const res = await request<Result & { services: string[] }>('services', initial.signal)
-    services.value = res.services.filter(s => s && s !== '[redacted]')
+    const res = await request<Result & { services: string[] }>('services?offset=' + serviceOffset, initial.signal)
+    serviceOffset += res.services.length
+    services.value = [...new Set([...services.value, ...res.services.filter(Boolean)])]
+    moreServices.value = res.services.length === 100 && res.completeness === 'PARTIAL'
+    discoveryError.value = ''
     partial.value = res.completeness === 'PARTIAL'
     if (!service.value && services.value.length) {
       service.value = services.value[0]
@@ -46,31 +60,42 @@ async function discover() {
     }
   } catch {
     discoveryError.value = 'Список сервисов недоступен. Введите имя вручную.'
+  } finally {
+    loadingServices.value = false
+  }
+}
+
+let operationRequest: AbortController | undefined
+async function loadOperations(value: string, controller: AbortController) {
+  loadingOperations.value = true
+  try {
+    const data = await request<Result & { operations: string[] }>(
+      'operations?service=' + encodeURIComponent(value) + '&offset=' + operationOffset, controller.signal)
+    if (controller.signal.aborted) return
+    operationOffset += data.operations.length
+    const names = new Set([...operations.value.map(op => op.value), ...data.operations.filter(Boolean)])
+    operations.value = [...names].map(name => ({ label: name, value: name }))
+    moreOperations.value = data.operations.length === 100 && data.completeness === 'PARTIAL'
+    operationNote.value = !names.size ? 'Операции не найдены.' : data.completeness === 'PARTIAL' ? 'Список операций неполный.' : ''
+  } catch {
+    if (!controller.signal.aborted) operationNote.value = 'Список операций недоступен.'
+  } finally {
+    if (!controller.signal.aborted) loadingOperations.value = false
   }
 }
 
 watch(service, (value, _, cleanup) => {
+  operationOffset = 0
   operations.value = []
   operationNote.value = ''
   operation.value = ''
   manualOperation.value = false
   if (value !== attribute.value?.service) attribute.value = undefined
+  moreOperations.value = false
+  loadingOperations.value = false
   if (!value) return
-  const controller = new AbortController()
-  const timer = setTimeout(async () => {
-    try {
-      const data = await request<Result & { operations: string[] }>('operations?service=' + encodeURIComponent(value), controller.signal)
-      if (controller.signal.aborted) return
-      const names = data.operations.filter(name => name && name !== '[redacted]')
-      operations.value = [...new Set(names)].map(name => ({ label: name, value: name }))
-      if (!names.length) operationNote.value = 'Операции не найдены.'
-      else if (data.completeness === 'PARTIAL' || names.length < data.operations.length) {
-        operationNote.value = 'Список операций неполный.'
-      }
-    } catch {
-      if (!controller.signal.aborted) operationNote.value = 'Список операций недоступен.'
-    }
-  }, 250)
+  const controller = operationRequest = new AbortController()
+  const timer = setTimeout(() => loadOperations(value, controller), 250)
   cleanup(() => { clearTimeout(timer); controller.abort() })
 })
 
@@ -95,7 +120,7 @@ function onOperationEnter(event: KeyboardEvent) {
 }
 
 async function run() {
-  const name = service.value.trim()
+  const name = service.value
   if (!name) return
   search?.abort()
   const controller = search = new AbortController()
@@ -104,14 +129,17 @@ async function run() {
   result.value = undefined
   const end = Math.floor(Date.now() / 1000)
   const filter = attribute.value
-  const summary = [name, operation.value.trim(), options.find(o => o.value === minutes.value)?.label,
+  const summary = [name, operation.value, options.find(o => o.value === minutes.value)?.label,
     errorsOnly.value && 'Только ERROR', filter && filter.attr.key + ' = ' + filter.attr.value].filter(Boolean).join(' · ')
   try {
     const res = await request<Result & { traces: Candidate[] }>('search', controller.signal, {
-      serviceName: name, operationName: operation.value.trim(), errorsOnly: errorsOnly.value,
+      serviceName: name, operationName: operation.value, errorsOnly: errorsOnly.value,
       from: new Date((end - Number(minutes.value) * 60) * 1000).toISOString(),
       to: new Date(end * 1000).toISOString(), limit: 100,
-      ...(filter && { [filter.source + 'Attributes']: { [filter.attr.key]: filter.attr.value } }),
+      ...(filter && {
+        [filter.source + 'Attributes']: { [filter.attr.key]: filter.attr.value },
+        [filter.source + 'AttributeTypes']: { [filter.attr.key]: filter.attr.type },
+      }),
     })
     if (!controller.signal.aborted) {
       result.value = res
@@ -168,6 +196,9 @@ void discover()
   </form>
   <p v-if="discoveryError || partial || operationNote" class="muted">
     {{ discoveryError || (partial ? 'Список сервисов неполный.' : '') }} {{ operationNote }}
+    <button v-if="moreServices" type="button" class="text-button" :disabled="loadingServices" @click="discover">Ещё сервисы</button>
+    <button v-if="moreOperations && operationRequest" type="button" class="text-button" :disabled="loadingOperations"
+      @click="loadOperations(service, operationRequest)">Ещё операции</button>
     <button v-if="operationNote" type="button" class="text-button" @click="toggleOperationInput">
       {{ manualOperation ? 'Выбрать из списка' : 'Ввести операцию вручную' }}
     </button>

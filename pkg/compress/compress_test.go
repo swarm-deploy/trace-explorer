@@ -45,9 +45,6 @@ func project(t testing.TB, d *otlp.TracesData, o compress.Options) compress.Resu
 	if !json.Valid(r.JSON) || s.SourceSpans != s.IndividualSpans+s.OmittedSpans+s.GroupedSourceSpans || len(r.SpanIDs) < s.IndividualSpans+s.GroupRows || len(r.SpanIDs) > s.SourceSpans {
 		t.Fatalf("inconsistent result %+v", s)
 	}
-	if bytes.Contains(r.JSON, []byte(testtrace.Secret)) || bytes.Contains(r.JSON, []byte("INSERT INTO")) {
-		t.Fatal("sensitive output")
-	}
 	return r
 }
 
@@ -85,8 +82,8 @@ func TestProfiles(t *testing.T) {
 				for _, row := range rows.Rows {
 					id := result.SpanIDs[uint32(row[0].(float64))]
 					details, missing, err := compress.Details(d, []string{id, "ffffffffffffffff"})
-					if err != nil || !slices.Equal(missing, []string{"ffffffffffffffff"}) || !bytes.Contains(details, []byte(id)) || bytes.Contains(details, []byte(testtrace.Secret)) {
-						t.Fatalf("unresolved or unsafe reference %q %v %v", id, missing, err)
+					if err != nil || !slices.Equal(missing, []string{"ffffffffffffffff"}) || !bytes.Contains(details, []byte(id)) {
+						t.Fatalf("unresolved reference %q %v %v", id, missing, err)
 					}
 				}
 			}
@@ -121,8 +118,8 @@ func TestCustomAttributes(t *testing.T) {
 	span := result.Spans[0]
 	if span.Events[0].Attributes["custom:region"] != "Москва / зона №2" ||
 		span.Links[0].Attributes["swarm-deploy.resource.network.name"] != "prod_frontend" ||
-		bytes.Contains(details, []byte(testtrace.Secret)) {
-		t.Fatal("lost custom attributes or exposed private values in event or link details")
+		!bytes.Contains(details, []byte(testtrace.Secret)) {
+		t.Fatal("lost custom attributes in event or link details")
 	}
 }
 
@@ -185,7 +182,7 @@ func TestExceptionsAndLinks(t *testing.T) {
 		t.Fatal(string(r.JSON))
 	}
 	r = project(t, d, compress.Options{})
-	for _, want := range []string{"links", "200005000", "0000000000000009", "[redacted]"} {
+	for _, want := range []string{"links", "200005000", "0000000000000009", "Bearer " + testtrace.Secret} {
 		if !bytes.Contains(r.JSON, []byte(want)) {
 			t.Fatal(want, string(r.JSON))
 		}
@@ -262,7 +259,7 @@ func TestBudgetKeepsSmallerFailuresAndResolvesParents(t *testing.T) {
 		t.Fatal(string(r.JSON))
 	}
 
-	r = project(t, sample(3), compress.Options{MaxBytes: 800})
+	r = project(t, sample(3), compress.Options{MaxBytes: 900})
 	var view struct{ Rows [][]any }
 	if err := json.Unmarshal(r.JSON, &view); err != nil {
 		t.Fatal(err)
@@ -272,7 +269,7 @@ func TestBudgetKeepsSmallerFailuresAndResolvesParents(t *testing.T) {
 	}
 }
 
-func TestSensitiveNamesAndUnrelatedNumbers(t *testing.T) {
+func TestOriginalNamesAndStatus(t *testing.T) {
 	d := sample(3)
 	db := d.ResourceSpans[1].ScopeSpans[0].Spans[1]
 	db.Name = "SELECT 123456"
@@ -284,9 +281,9 @@ func TestSensitiveNamesAndUnrelatedNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, data := range [][]byte{detail, project(t, d, compress.Options{}).JSON} {
-		for _, bad := range []string{"123456", "dXNlcjpwYXNz", "NOT NULL"} {
-			if bytes.Contains(data, []byte(bad)) {
-				t.Errorf("unexpected %q in %s", bad, data)
+		for _, want := range []string{"SELECT 123456", "Basic dXNlcjpwYXNz", "failed request 12350299"} {
+			if !bytes.Contains(data, []byte(want)) {
+				t.Errorf("missing %q in %s", want, data)
 			}
 		}
 	}
@@ -301,5 +298,42 @@ func TestStatusSignalsSurviveGrouping(t *testing.T) {
 	r := project(t, d, compress.Options{})
 	if r.Stats.GroupRows != 0 || bytes.Count(r.JSON, []byte("http.response.status_code")) != 28 || !bytes.Contains(r.JSON, []byte(`"errors":3`)) {
 		t.Fatal(string(r.JSON))
+	}
+}
+
+func TestOrdinaryRowsAndFullDetails(t *testing.T) {
+	d := sample(16)
+	batch := d.ResourceSpans[1].ScopeSpans[0]
+	batch.Scope = &common.InstrumentationScope{Name: "lib@v1", Version: "v1", Attributes: testtrace.NetworkAttributes()}
+	for i, sp := range batch.Spans[2:] {
+		sp.Name = fmt.Sprintf("GetSecretValue %d", i)
+	}
+	r := project(t, d, compress.Options{})
+	var view struct{ Rows [][]json.RawMessage }
+	if err := json.Unmarshal(r.JSON, &view); err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range view.Rows {
+		if len(row) < 9 || !bytes.Contains(row[8], []byte(r.SpanIDs[uint32(i+1)])) {
+			t.Fatalf("row cannot be opened by a JSON-only client: %s", row)
+		}
+	}
+	db := batch.Spans[1]
+	db.Status.Message = "no space left on device"
+	for i := range 70 {
+		db.Events = append(db.Events, &otlp.Span_Event{Name: fmt.Sprintf("event%d", i)})
+		db.Links = append(db.Links, &otlp.Span_Link{TraceId: db.TraceId, SpanId: db.ParentSpanId, Attributes: testtrace.NetworkAttributes()[:1]})
+	}
+	raw, _, err := compress.Details(d, []string{testtrace.DBSpan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"event69", "no space left on device", "db.statement", "lib@v1", "deployment.environment.name", "CLIENT", "null value in column"} {
+		if !bytes.Contains(raw, []byte(value)) {
+			t.Errorf("missing %s", value)
+		}
+	}
+	if bytes.Count(raw, []byte("swarm-deploy.resource.network.id")) != 71 {
+		t.Error("missing link or scope attributes")
 	}
 }

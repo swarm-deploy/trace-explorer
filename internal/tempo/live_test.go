@@ -12,6 +12,7 @@ import (
 	"github.com/swarm-deploy/trace-explorer/internal/tempo"
 	"github.com/swarm-deploy/trace-explorer/internal/testtrace"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,6 +40,11 @@ func TestLive(t *testing.T) {
 	fixture := testtrace.New(at)
 	// Deliberately make the root successful so a cross-span error match is detectable.
 	fixture.ResourceSpans[0].ScopeSpans[0].Spans[0].Status.Code = otlp.Status_STATUS_CODE_OK
+	db := fixture.ResourceSpans[1].ScopeSpans[0].Spans[1]
+	db.Attributes = append(db.Attributes,
+		&common.KeyValue{Key: "swarm-deploy.resource.service.name", Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: "cloud-secrets"}}},
+		&common.KeyValue{Key: "retries", Value: &common.AnyValue{Value: &common.AnyValue_IntValue{IntValue: 2}}},
+		&common.KeyValue{Key: "cached", Value: &common.AnyValue{Value: &common.AnyValue_BoolValue{BoolValue: true}}})
 	if err := testtrace.Export(ctx, ingest, fixture); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +114,15 @@ func TestLive(t *testing.T) {
 			t.Fatalf("unexpected match for %v: %v %v", search, rows, err)
 		}
 	}
+	search.SpanAttributes = map[string]string{"swarm-deploy.resource.service.name": "cloud-secrets", "retries": "2", "cached": "true"}
+	search.SpanAttributeTypes = map[string]string{"retries": "int", "cached": "bool"}
+	if rows, _, err := reader.Search(ctx, search); err != nil || len(rows) != 1 {
+		t.Fatalf("typed filters: %v %v", rows, err)
+	}
+	search.SpanAttributes["retries"] = "3"
+	requireEmpty()
+	search.SpanAttributes = nil
+	search.SpanAttributeTypes = nil
 	search.MinDuration = durationpb.New(101 * time.Millisecond)
 	requireEmpty()
 	search.MinDuration = nil
