@@ -138,8 +138,12 @@ type SearchTracesRequest struct {
 	ResourceAttributes map[string]string      `protobuf:"bytes,7,rep,name=resource_attributes,json=resourceAttributes,proto3" json:"resource_attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	SpanAttributes     map[string]string      `protobuf:"bytes,8,rep,name=span_attributes,json=spanAttributes,proto3" json:"span_attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Limit              uint32                 `protobuf:"varint,9,opt,name=limit,proto3" json:"limit,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Optional types for exact matches. Omitted entries use string literals.
+	// Values remain text on the wire to preserve int64 precision.
+	ResourceAttributeTypes map[string]string `protobuf:"bytes,10,rep,name=resource_attribute_types,json=resourceAttributeTypes,proto3" json:"resource_attribute_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SpanAttributeTypes     map[string]string `protobuf:"bytes,11,rep,name=span_attribute_types,json=spanAttributeTypes,proto3" json:"span_attribute_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // int, double or bool
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *SearchTracesRequest) Reset() {
@@ -233,6 +237,20 @@ func (x *SearchTracesRequest) GetLimit() uint32 {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *SearchTracesRequest) GetResourceAttributeTypes() map[string]string {
+	if x != nil {
+		return x.ResourceAttributeTypes
+	}
+	return nil
+}
+
+func (x *SearchTracesRequest) GetSpanAttributeTypes() map[string]string {
+	if x != nil {
+		return x.SpanAttributeTypes
+	}
+	return nil
 }
 
 type TraceSummary struct {
@@ -641,7 +659,7 @@ func (x *GetSpanDetailsRequest) GetSpanIds() []string {
 
 type GetSpanDetailsResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
-	Json           []byte                 `protobuf:"bytes,1,opt,name=json,proto3" json:"json,omitempty"` // Safe UTF-8 object with trace_id and spans
+	Json           []byte                 `protobuf:"bytes,1,opt,name=json,proto3" json:"json,omitempty"` // UTF-8 object with trace_id and spans
 	Completeness   Completeness           `protobuf:"varint,2,opt,name=completeness,proto3,enum=traceexplorer.v1.Completeness" json:"completeness,omitempty"`
 	MissingSpanIds []string               `protobuf:"bytes,3,rep,name=missing_span_ids,json=missingSpanIds,proto3" json:"missing_span_ids,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -702,6 +720,7 @@ func (x *GetSpanDetailsResponse) GetMissingSpanIds() []string {
 type ListServicesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Limit         uint32                 `protobuf:"varint,1,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset        uint32                 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -739,6 +758,13 @@ func (*ListServicesRequest) Descriptor() ([]byte, []int) {
 func (x *ListServicesRequest) GetLimit() uint32 {
 	if x != nil {
 		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListServicesRequest) GetOffset() uint32 {
+	if x != nil {
+		return x.Offset
 	}
 	return 0
 }
@@ -799,6 +825,7 @@ type ListOperationsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ServiceName   string                 `protobuf:"bytes,1,opt,name=service_name,json=serviceName,proto3" json:"service_name,omitempty"`
 	Limit         uint32                 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset        uint32                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -843,6 +870,13 @@ func (x *ListOperationsRequest) GetServiceName() string {
 func (x *ListOperationsRequest) GetLimit() uint32 {
 	if x != nil {
 		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListOperationsRequest) GetOffset() uint32 {
+	if x != nil {
+		return x.Offset
 	}
 	return 0
 }
@@ -903,7 +937,7 @@ var File_traceexplorer_v1_read_proto protoreflect.FileDescriptor
 
 const file_traceexplorer_v1_read_proto_rawDesc = "" +
 	"\n" +
-	"\x1btraceexplorer/v1/read.proto\x12\x10traceexplorer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1egoogle/protobuf/duration.proto\x1a(opentelemetry/proto/trace/v1/trace.proto\"\x8e\x05\n" +
+	"\x1btraceexplorer/v1/read.proto\x12\x10traceexplorer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1egoogle/protobuf/duration.proto\x1a(opentelemetry/proto/trace/v1/trace.proto\"\x8e\b\n" +
 	"\x13SearchTracesRequest\x12!\n" +
 	"\fservice_name\x18\x01 \x01(\tR\vserviceName\x12.\n" +
 	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
@@ -914,11 +948,20 @@ const file_traceexplorer_v1_read_proto_rawDesc = "" +
 	"\fmin_duration\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\vminDuration\x12n\n" +
 	"\x13resource_attributes\x18\a \x03(\v2=.traceexplorer.v1.SearchTracesRequest.ResourceAttributesEntryR\x12resourceAttributes\x12b\n" +
 	"\x0fspan_attributes\x18\b \x03(\v29.traceexplorer.v1.SearchTracesRequest.SpanAttributesEntryR\x0espanAttributes\x12\x14\n" +
-	"\x05limit\x18\t \x01(\rR\x05limit\x1aE\n" +
+	"\x05limit\x18\t \x01(\rR\x05limit\x12{\n" +
+	"\x18resource_attribute_types\x18\n" +
+	" \x03(\v2A.traceexplorer.v1.SearchTracesRequest.ResourceAttributeTypesEntryR\x16resourceAttributeTypes\x12o\n" +
+	"\x14span_attribute_types\x18\v \x03(\v2=.traceexplorer.v1.SearchTracesRequest.SpanAttributeTypesEntryR\x12spanAttributeTypes\x1aE\n" +
 	"\x17ResourceAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aA\n" +
 	"\x13SpanAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aI\n" +
+	"\x1bResourceAttributeTypesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aE\n" +
+	"\x17SpanAttributeTypesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe5\x01\n" +
 	"\fTraceSummary\x12\x19\n" +
@@ -954,15 +997,17 @@ const file_traceexplorer_v1_read_proto_rawDesc = "" +
 	"\x16GetSpanDetailsResponse\x12\x12\n" +
 	"\x04json\x18\x01 \x01(\fR\x04json\x12B\n" +
 	"\fcompleteness\x18\x02 \x01(\x0e2\x1e.traceexplorer.v1.CompletenessR\fcompleteness\x12(\n" +
-	"\x10missing_span_ids\x18\x03 \x03(\tR\x0emissingSpanIds\"+\n" +
+	"\x10missing_span_ids\x18\x03 \x03(\tR\x0emissingSpanIds\"C\n" +
 	"\x13ListServicesRequest\x12\x14\n" +
-	"\x05limit\x18\x01 \x01(\rR\x05limit\"v\n" +
+	"\x05limit\x18\x01 \x01(\rR\x05limit\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\rR\x06offset\"v\n" +
 	"\x14ListServicesResponse\x12\x1a\n" +
 	"\bservices\x18\x01 \x03(\tR\bservices\x12B\n" +
-	"\fcompleteness\x18\x02 \x01(\x0e2\x1e.traceexplorer.v1.CompletenessR\fcompleteness\"P\n" +
+	"\fcompleteness\x18\x02 \x01(\x0e2\x1e.traceexplorer.v1.CompletenessR\fcompleteness\"h\n" +
 	"\x15ListOperationsRequest\x12!\n" +
 	"\fservice_name\x18\x01 \x01(\tR\vserviceName\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\rR\x05limit\"|\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\rR\x06offset\"|\n" +
 	"\x16ListOperationsResponse\x12\x1e\n" +
 	"\n" +
 	"operations\x18\x01 \x03(\tR\n" +
@@ -999,7 +1044,7 @@ func file_traceexplorer_v1_read_proto_rawDescGZIP() []byte {
 }
 
 var file_traceexplorer_v1_read_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_traceexplorer_v1_read_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_traceexplorer_v1_read_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_traceexplorer_v1_read_proto_goTypes = []any{
 	(Completeness)(0),                  // 0: traceexplorer.v1.Completeness
 	(Profile)(0),                       // 1: traceexplorer.v1.Profile
@@ -1018,46 +1063,50 @@ var file_traceexplorer_v1_read_proto_goTypes = []any{
 	(*ListOperationsResponse)(nil),     // 14: traceexplorer.v1.ListOperationsResponse
 	nil,                                // 15: traceexplorer.v1.SearchTracesRequest.ResourceAttributesEntry
 	nil,                                // 16: traceexplorer.v1.SearchTracesRequest.SpanAttributesEntry
-	nil,                                // 17: traceexplorer.v1.GetCompressedTraceResponse.SpanIdsEntry
-	(*timestamppb.Timestamp)(nil),      // 18: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),        // 19: google.protobuf.Duration
-	(*v1.TracesData)(nil),              // 20: opentelemetry.proto.trace.v1.TracesData
+	nil,                                // 17: traceexplorer.v1.SearchTracesRequest.ResourceAttributeTypesEntry
+	nil,                                // 18: traceexplorer.v1.SearchTracesRequest.SpanAttributeTypesEntry
+	nil,                                // 19: traceexplorer.v1.GetCompressedTraceResponse.SpanIdsEntry
+	(*timestamppb.Timestamp)(nil),      // 20: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),        // 21: google.protobuf.Duration
+	(*v1.TracesData)(nil),              // 22: opentelemetry.proto.trace.v1.TracesData
 }
 var file_traceexplorer_v1_read_proto_depIdxs = []int32{
-	18, // 0: traceexplorer.v1.SearchTracesRequest.from:type_name -> google.protobuf.Timestamp
-	18, // 1: traceexplorer.v1.SearchTracesRequest.to:type_name -> google.protobuf.Timestamp
-	19, // 2: traceexplorer.v1.SearchTracesRequest.min_duration:type_name -> google.protobuf.Duration
+	20, // 0: traceexplorer.v1.SearchTracesRequest.from:type_name -> google.protobuf.Timestamp
+	20, // 1: traceexplorer.v1.SearchTracesRequest.to:type_name -> google.protobuf.Timestamp
+	21, // 2: traceexplorer.v1.SearchTracesRequest.min_duration:type_name -> google.protobuf.Duration
 	15, // 3: traceexplorer.v1.SearchTracesRequest.resource_attributes:type_name -> traceexplorer.v1.SearchTracesRequest.ResourceAttributesEntry
 	16, // 4: traceexplorer.v1.SearchTracesRequest.span_attributes:type_name -> traceexplorer.v1.SearchTracesRequest.SpanAttributesEntry
-	18, // 5: traceexplorer.v1.TraceSummary.start_time:type_name -> google.protobuf.Timestamp
-	19, // 6: traceexplorer.v1.TraceSummary.duration:type_name -> google.protobuf.Duration
-	3,  // 7: traceexplorer.v1.SearchTracesResponse.traces:type_name -> traceexplorer.v1.TraceSummary
-	0,  // 8: traceexplorer.v1.SearchTracesResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	20, // 9: traceexplorer.v1.GetTraceResponse.data:type_name -> opentelemetry.proto.trace.v1.TracesData
-	0,  // 10: traceexplorer.v1.GetTraceResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	1,  // 11: traceexplorer.v1.GetCompressedTraceRequest.profile:type_name -> traceexplorer.v1.Profile
-	0,  // 12: traceexplorer.v1.GetCompressedTraceResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	17, // 13: traceexplorer.v1.GetCompressedTraceResponse.span_ids:type_name -> traceexplorer.v1.GetCompressedTraceResponse.SpanIdsEntry
-	0,  // 14: traceexplorer.v1.GetSpanDetailsResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	0,  // 15: traceexplorer.v1.ListServicesResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	0,  // 16: traceexplorer.v1.ListOperationsResponse.completeness:type_name -> traceexplorer.v1.Completeness
-	2,  // 17: traceexplorer.v1.TraceReadService.SearchTraces:input_type -> traceexplorer.v1.SearchTracesRequest
-	5,  // 18: traceexplorer.v1.TraceReadService.GetTrace:input_type -> traceexplorer.v1.GetTraceRequest
-	7,  // 19: traceexplorer.v1.TraceReadService.GetCompressedTrace:input_type -> traceexplorer.v1.GetCompressedTraceRequest
-	9,  // 20: traceexplorer.v1.TraceReadService.GetSpanDetails:input_type -> traceexplorer.v1.GetSpanDetailsRequest
-	11, // 21: traceexplorer.v1.TraceReadService.ListServices:input_type -> traceexplorer.v1.ListServicesRequest
-	13, // 22: traceexplorer.v1.TraceReadService.ListOperations:input_type -> traceexplorer.v1.ListOperationsRequest
-	4,  // 23: traceexplorer.v1.TraceReadService.SearchTraces:output_type -> traceexplorer.v1.SearchTracesResponse
-	6,  // 24: traceexplorer.v1.TraceReadService.GetTrace:output_type -> traceexplorer.v1.GetTraceResponse
-	8,  // 25: traceexplorer.v1.TraceReadService.GetCompressedTrace:output_type -> traceexplorer.v1.GetCompressedTraceResponse
-	10, // 26: traceexplorer.v1.TraceReadService.GetSpanDetails:output_type -> traceexplorer.v1.GetSpanDetailsResponse
-	12, // 27: traceexplorer.v1.TraceReadService.ListServices:output_type -> traceexplorer.v1.ListServicesResponse
-	14, // 28: traceexplorer.v1.TraceReadService.ListOperations:output_type -> traceexplorer.v1.ListOperationsResponse
-	23, // [23:29] is the sub-list for method output_type
-	17, // [17:23] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	17, // 5: traceexplorer.v1.SearchTracesRequest.resource_attribute_types:type_name -> traceexplorer.v1.SearchTracesRequest.ResourceAttributeTypesEntry
+	18, // 6: traceexplorer.v1.SearchTracesRequest.span_attribute_types:type_name -> traceexplorer.v1.SearchTracesRequest.SpanAttributeTypesEntry
+	20, // 7: traceexplorer.v1.TraceSummary.start_time:type_name -> google.protobuf.Timestamp
+	21, // 8: traceexplorer.v1.TraceSummary.duration:type_name -> google.protobuf.Duration
+	3,  // 9: traceexplorer.v1.SearchTracesResponse.traces:type_name -> traceexplorer.v1.TraceSummary
+	0,  // 10: traceexplorer.v1.SearchTracesResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	22, // 11: traceexplorer.v1.GetTraceResponse.data:type_name -> opentelemetry.proto.trace.v1.TracesData
+	0,  // 12: traceexplorer.v1.GetTraceResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	1,  // 13: traceexplorer.v1.GetCompressedTraceRequest.profile:type_name -> traceexplorer.v1.Profile
+	0,  // 14: traceexplorer.v1.GetCompressedTraceResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	19, // 15: traceexplorer.v1.GetCompressedTraceResponse.span_ids:type_name -> traceexplorer.v1.GetCompressedTraceResponse.SpanIdsEntry
+	0,  // 16: traceexplorer.v1.GetSpanDetailsResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	0,  // 17: traceexplorer.v1.ListServicesResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	0,  // 18: traceexplorer.v1.ListOperationsResponse.completeness:type_name -> traceexplorer.v1.Completeness
+	2,  // 19: traceexplorer.v1.TraceReadService.SearchTraces:input_type -> traceexplorer.v1.SearchTracesRequest
+	5,  // 20: traceexplorer.v1.TraceReadService.GetTrace:input_type -> traceexplorer.v1.GetTraceRequest
+	7,  // 21: traceexplorer.v1.TraceReadService.GetCompressedTrace:input_type -> traceexplorer.v1.GetCompressedTraceRequest
+	9,  // 22: traceexplorer.v1.TraceReadService.GetSpanDetails:input_type -> traceexplorer.v1.GetSpanDetailsRequest
+	11, // 23: traceexplorer.v1.TraceReadService.ListServices:input_type -> traceexplorer.v1.ListServicesRequest
+	13, // 24: traceexplorer.v1.TraceReadService.ListOperations:input_type -> traceexplorer.v1.ListOperationsRequest
+	4,  // 25: traceexplorer.v1.TraceReadService.SearchTraces:output_type -> traceexplorer.v1.SearchTracesResponse
+	6,  // 26: traceexplorer.v1.TraceReadService.GetTrace:output_type -> traceexplorer.v1.GetTraceResponse
+	8,  // 27: traceexplorer.v1.TraceReadService.GetCompressedTrace:output_type -> traceexplorer.v1.GetCompressedTraceResponse
+	10, // 28: traceexplorer.v1.TraceReadService.GetSpanDetails:output_type -> traceexplorer.v1.GetSpanDetailsResponse
+	12, // 29: traceexplorer.v1.TraceReadService.ListServices:output_type -> traceexplorer.v1.ListServicesResponse
+	14, // 30: traceexplorer.v1.TraceReadService.ListOperations:output_type -> traceexplorer.v1.ListOperationsResponse
+	25, // [25:31] is the sub-list for method output_type
+	19, // [19:25] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_traceexplorer_v1_read_proto_init() }
@@ -1071,7 +1120,7 @@ func file_traceexplorer_v1_read_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_traceexplorer_v1_read_proto_rawDesc), len(file_traceexplorer_v1_read_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
