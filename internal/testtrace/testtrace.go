@@ -34,6 +34,19 @@ func attr(k, v string) *common.KeyValue {
 	return &common.KeyValue{Key: k, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: v}}}
 }
 
+// NetworkAttributes mixes ordinary Swarm and application fields with private data.
+func NetworkAttributes() []*common.KeyValue {
+	return []*common.KeyValue{
+		attr("swarm-deploy.resource.network.id", "6ksmpy4s11oxq58agsipjda0l"),
+		attr("swarm-deploy.resource.network.name", "prod_frontend"),
+		attr("custom:region", "Москва / зона №2"),
+		attr("custom.revision", "c4f873f23678e347d31a06f2ce90ab1c5cb652ce"),
+		attr("custom.clientSecret", Secret),
+		attr("custom.note", "Bearer "+Secret),
+		attr("gen_ai.tool.call.arguments", Secret),
+	}
+}
+
 func batch(service string, spans ...*otlp.Span) *otlp.ResourceSpans {
 	return &otlp.ResourceSpans{
 		Resource:   &resource.Resource{Attributes: []*common.KeyValue{attr("service.name", service), attr("deployment.environment.name", "smoke")}},

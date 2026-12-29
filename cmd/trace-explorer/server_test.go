@@ -239,6 +239,7 @@ func TestUnsafeSearchRejectedBeforeRead(t *testing.T) {
 		{"query", "query", "hidden"},
 		{"raw backend", "traceql", "hidden"},
 		{"address", "endpoint", "hidden"},
+		{"custom address", "clientEndpoint", "hidden"},
 		{"url as key", "https://hidden", "prod"},
 		{"url as value", "custom", "https://hidden"},
 		{"protocol relative URL", "custom", "//hidden"},

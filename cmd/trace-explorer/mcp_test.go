@@ -182,6 +182,9 @@ func TestMCPLive(t *testing.T) {
 func TestMCPTransport(t *testing.T) {
 	now := time.Unix(1710000000, 0).UTC()
 	data := testtrace.New(now.Add(-time.Minute))
+	network := data.ResourceSpans[1].ScopeSpans[0].Spans[0]
+	network.Name = "swarm.GetNetwork"
+	network.Attributes = testtrace.NetworkAttributes()
 	payload, err := protojson.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +220,17 @@ func TestMCPTransport(t *testing.T) {
 	defer cancel()
 	s := connect(t, ctx, endpoint)
 	exercise(t, ctx, s, now)
+	for _, in := range []args{
+		{"trace_id": testtrace.ID},
+		{"trace_id": testtrace.ID, "span_ids": []string{"2222222222222222"}},
+	} {
+		out := invoke(t, ctx, s, "trace_get", in)
+		for _, want := range []string{"prod_frontend", "6ksmpy4s11oxq58agsipjda0l", "Москва / зона №2", "c4f873f23678e347d31a06f2ce90ab1c5cb652ce"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing network or custom attribute %q", want)
+			}
+		}
+	}
 	r, err := c.GetCompressedTrace(ctx, &pb.GetCompressedTraceRequest{TraceId: testtrace.ID, MaxBytes: 900})
 	if err != nil || !r.Truncated || r.Completeness != pb.Completeness_PARTIAL {
 		t.Fatal(err, r)

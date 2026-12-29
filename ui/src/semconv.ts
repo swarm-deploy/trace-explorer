@@ -38,6 +38,7 @@ const operations: Rule[] = [
   }, ['gen_ai.request.model']],
   ['Объект операции', {
     'swarm-deploy.resource.stack.name': 'Стек', 'swarm-deploy.resource.service.name': 'Сервис',
+    'swarm-deploy.resource.network.name': 'Сеть', 'swarm-deploy.resource.network.id': 'ID сети',
   }],
   ['Ошибка', { 'error.type': 'Тип', 'error.message': 'Диагноз' }, ['error.type']],
   ['Исключение', { 'exception.type': 'Тип', 'exception.message': 'Диагноз', 'exception.escaped': 'Вышло за границу спана' }],

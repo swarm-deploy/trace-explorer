@@ -3,7 +3,6 @@ package webui
 import (
 	"context"
 	"encoding/hex"
-	"strconv"
 	"strings"
 
 	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
@@ -121,59 +120,14 @@ func (v *traceView) attrs(in []*common.KeyValue, dropped uint32) []attribute {
 	}
 	out := make([]attribute, 0, min(len(in), maxAttrs))
 	for _, kv := range in[:min(len(in), maxAttrs)] {
-		key := kv.GetKey()
-		if !read.ValidAttributeKey(key) {
+		value, ok := diagnostic.AttributeValue(kv)
+		if !ok {
 			v.PartialDetails = true
 			continue
 		}
-		a := attribute{Key: key, Value: "[redacted]"}
-		if strings.HasPrefix(key, "gen_ai.") && !displayLabel(key) && !strings.HasPrefix(key, "gen_ai.usage.") {
-			out = append(out, a)
-			continue
-		}
-		switch x := kv.GetValue().GetValue().(type) {
-		case *common.AnyValue_BoolValue:
-			a.Value = strconv.FormatBool(x.BoolValue)
-		case *common.AnyValue_IntValue:
-			a.Value = strconv.FormatInt(x.IntValue, 10)
-		case *common.AnyValue_DoubleValue:
-			a.Value = strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)
-		case *common.AnyValue_StringValue:
-			if key == "exception.message" || key == "error.message" {
-				if d := diagnostic.Diagnosis(x.StringValue); d != "" {
-					a.Value = d
-				}
-			} else if displayLabel(key) {
-				a.Value = compress.SafeName(x.StringValue)
-				a.Filter = read.CanFilterAttribute(key, a.Value)
-			}
-		}
-		out = append(out, a)
+		// Exact string filters must use the recorded value, never a diagnosis.
+		filter := kv.GetValue().GetStringValue() == value && read.CanFilterAttribute(kv.Key, value)
+		out = append(out, attribute{Key: kv.Key, Value: value, Filter: filter})
 	}
 	return out
-}
-
-// Only short diagnostic dimensions may carry text. Unrecognized string values,
-// model inputs/outputs, arbitrary payloads, arrays and stack traces stay private.
-func displayLabel(key string) bool {
-	switch key {
-	case "service.name", "service.version", "service.namespace", "service.instance.id",
-		"deployment.environment.name", "deployment.environment", "host.name", "host.arch", "os.type",
-		"container.name", "container.id", "container.image.name", "container.image.tag",
-		"telemetry.sdk.name", "telemetry.sdk.version", "telemetry.sdk.language",
-		"docker.swarm.stack.name", "docker.swarm.service.name", "docker.swarm.node.name", "docker.swarm.task.name",
-		"docker.swarm.service.id", "docker.swarm.node.id", "docker.swarm.task.id",
-		"k8s.cluster.name", "k8s.namespace.name", "k8s.node.name", "k8s.pod.name", "k8s.deployment.name",
-		"http.route", "http.request.method", "http.method", "http.response.status_code", "http.status_code", "url.scheme",
-		"server.address", "client.address", "network.peer.address", "network.local.address", "network.transport", "network.type",
-		"network.protocol.name", "network.protocol.version", "net.peer.name", "net.transport",
-		"db.system.name", "db.system", "db.namespace", "db.name", "db.operation.name", "db.operation", "db.collection.name", "db.response.status_code",
-		"rpc.system.name", "rpc.system", "rpc.service", "rpc.method", "rpc.status_code", "rpc.grpc.status_code",
-		"messaging.system.name", "messaging.system", "messaging.destination.name", "messaging.destination", "messaging.operation.name", "messaging.operation.type", "messaging.operation", "messaging.destination.partition.id",
-		"gen_ai.system", "gen_ai.provider.name", "gen_ai.operation.name", "gen_ai.request.model", "gen_ai.response.model", "gen_ai.tool.name", "gen_ai.tool.type", "gen_ai.tool.call.id",
-		"code.function.name", "code.function", "code.namespace", "code.file.path", "code.filepath",
-		"error.type", "exception.type", "swarm-deploy.resource.stack.name", "swarm-deploy.resource.service.name":
-		return true
-	}
-	return false
 }

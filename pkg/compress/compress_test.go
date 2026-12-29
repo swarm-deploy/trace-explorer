@@ -13,6 +13,7 @@ import (
 
 	"github.com/swarm-deploy/trace-explorer/internal/testtrace"
 	"github.com/swarm-deploy/trace-explorer/pkg/compress"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -90,6 +91,52 @@ func TestProfiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCustomAttributes(t *testing.T) {
+	d := sample(30)
+	spans := d.ResourceSpans[1].ScopeSpans[0].Spans
+	// A successful, fast leaf has no other reason to carry an annotation.
+	spans[2].Attributes = testtrace.NetworkAttributes()
+	if !bytes.Contains(project(t, d, compress.Options{}).JSON, []byte(`"swarm-deploy.resource.network.name":"prod_frontend"`)) {
+		t.Fatal("lost custom attributes on an ordinary leaf")
+	}
+
+	db := spans[1]
+	db.Events[0].Attributes = append(db.Events[0].Attributes, testtrace.NetworkAttributes()...)
+	db.Links = []*otlp.Span_Link{{TraceId: db.TraceId, SpanId: db.ParentSpanId, Attributes: testtrace.NetworkAttributes()}}
+	details, _, err := compress.Details(d, []string{testtrace.DBSpan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Spans []struct {
+			Events, Links []struct{ Attributes map[string]string }
+		}
+	}
+	if err := json.Unmarshal(details, &result); err != nil {
+		t.Fatal(err)
+	}
+	span := result.Spans[0]
+	if span.Events[0].Attributes["custom:region"] != "Москва / зона №2" ||
+		span.Links[0].Attributes["swarm-deploy.resource.network.name"] != "prod_frontend" ||
+		bytes.Contains(details, []byte(testtrace.Secret)) {
+		t.Fatal("lost custom attributes or exposed private values in event or link details")
+	}
+}
+
+func TestDetailBudgetIncludesCustomValues(t *testing.T) {
+	d := sample(3)
+	db := d.ResourceSpans[1].ScopeSpans[0].Spans[1]
+	db.Attributes = []*common.KeyValue{{Key: "custom.value", Value: &common.AnyValue{
+		Value: &common.AnyValue_StringValue{StringValue: strings.Repeat("x", 1<<19)},
+	}}}
+	if _, _, err := compress.Details(d, []string{testtrace.DBSpan}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := compress.Details(d, []string{testtrace.DBSpan, testtrace.DBSpan}); !errors.Is(err, compress.ErrLimit) {
+		t.Fatalf("expected the 1 MiB limit, got %v", err)
 	}
 }
 

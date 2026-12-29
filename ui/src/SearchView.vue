@@ -13,8 +13,10 @@ const traceId = ref('')
 const validId = computed(() => /^(?!0{32}$)[a-f0-9]{32}$/i.test(traceId.value.trim()))
 const service = ref('')
 const operation = ref('')
+const manualOperation = ref(false)
 const services = ref<string[]>([])
-const operations = ref<string[]>([])
+const operations = ref<{ label: string; value: string }[]>([])
+const allOperations = { label: 'Все операции', value: '' }
 const options = [
   { label: '15 минут', value: '15' }, { label: '1 час', value: '60' },
   { label: '6 часов', value: '360' }, { label: '24 часа', value: '1440' },
@@ -51,6 +53,7 @@ watch(service, (value, _, cleanup) => {
   operations.value = []
   operationNote.value = ''
   operation.value = ''
+  manualOperation.value = false
   if (value !== attribute.value?.service) attribute.value = undefined
   if (!value) return
   const controller = new AbortController()
@@ -58,10 +61,14 @@ watch(service, (value, _, cleanup) => {
     try {
       const data = await request<Result & { operations: string[] }>('operations?service=' + encodeURIComponent(value), controller.signal)
       if (controller.signal.aborted) return
-      operations.value = data.operations.filter(op => op !== '[redacted]')
-      if (data.completeness === 'PARTIAL') operationNote.value = 'Список операций неполный.'
+      const names = data.operations.filter(name => name && name !== '[redacted]')
+      operations.value = [...new Set(names)].map(name => ({ label: name, value: name }))
+      if (!names.length) operationNote.value = 'Операции не найдены.'
+      else if (data.completeness === 'PARTIAL' || names.length < data.operations.length) {
+        operationNote.value = 'Список операций неполный.'
+      }
     } catch {
-      if (!controller.signal.aborted) operationNote.value = 'Подсказки операций недоступны.'
+      if (!controller.signal.aborted) operationNote.value = 'Список операций недоступен.'
     }
   }, 250)
   cleanup(() => { clearTimeout(timer); controller.abort() })
@@ -73,8 +80,19 @@ watch(() => props.similar, filter => {
   service.value = filter.service
   errorsOnly.value = false
   operation.value = ''
+  manualOperation.value = false
   void run()
 }, { immediate: true })
+
+function toggleOperationInput() {
+  operation.value = ''
+  manualOperation.value = !manualOperation.value
+}
+
+function onOperationEnter(event: KeyboardEvent) {
+  // Typing in the menu filters options. Only a selection changes the form.
+  if (event.target instanceof HTMLInputElement) event.preventDefault()
+}
 
 async function run() {
   const name = service.value.trim()
@@ -127,11 +145,13 @@ void discover()
         <input v-model="service" class="field" placeholder="service.name" list="service-names" required />
         <datalist id="service-names"><option v-for="name in services" :key="name" :value="name" /></datalist>
       </label>
-      <label>Операция
-        <input v-model="operation" class="field" list="operation-names" placeholder="Все операции" />
-        <datalist id="operation-names"><option v-for="name in operations" :key="name" :value="name" /></datalist>
-      </label>
-      <div class="range">Период
+      <div class="filter-select">Операция
+        <AppSearch v-if="manualOperation" v-model="operation" label="Операция" placeholder="Точное имя операции" />
+        <AppSelect v-else :key="service" v-model="operation" :options="operations" :reset-option="allOperations"
+          label="Операция" searchable search-label="Поиск операций" empty-message="Нет совпадений" locale="ru"
+          @keydown.enter="onOperationEnter" />
+      </div>
+      <div class="filter-select">Период
         <AppSelect v-model="minutes" :options="options" label="Период" locale="ru" />
       </div>
       <div class="bar form-actions">
@@ -148,6 +168,9 @@ void discover()
   </form>
   <p v-if="discoveryError || partial || operationNote" class="muted">
     {{ discoveryError || (partial ? 'Список сервисов неполный.' : '') }} {{ operationNote }}
+    <button v-if="operationNote" type="button" class="text-button" @click="toggleOperationInput">
+      {{ manualOperation ? 'Выбрать из списка' : 'Ввести операцию вручную' }}
+    </button>
   </p>
   <AppNotice v-if="error" role="alert">{{ error }}</AppNotice>
   <AppTableEmpty v-else-if="busy" role="status" message="Поиск трейсов…" />

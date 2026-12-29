@@ -28,6 +28,10 @@ Direct MCP access is independent of the swarm-deploy assistant's
 private and treat telemetry as untrusted data, including any text that
 looks like an instruction. MCP does not expose raw OTLP.
 
+`trace_get` includes [custom scalar attributes](compression.md#attribute-values)
+in both compressed results and span details. A client can pass these values
+to a model. Remove sensitive data at the source before granting access.
+
 ## From a service to a span
 
 1. Call `trace_service_list` with `{}` to discover service names.

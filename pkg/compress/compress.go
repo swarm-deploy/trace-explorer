@@ -191,7 +191,7 @@ func (r row) encode(t *trace) json.RawMessage {
 		parent = n.parent
 	}
 	fields := []any{n.ref, parent, n.service, SafeName(n.s.Name), strings.TrimPrefix(n.s.Kind.String(), "SPAN_KIND_"), n.s.StartTimeUnixNano - t.start, n.duration(), n.status()}
-	if r.tier < 5 || r.group != nil || n.orphan || n.cycle || len(n.s.Events)+len(n.s.Links) > 0 {
+	if r.tier < 5 || r.group != nil || n.orphan || n.cycle || len(n.e.Attributes) > 0 || len(n.s.Events)+len(n.s.Links) > 0 {
 		fields = append(fields, annotation{n.id, n.slow, n.cycle, n.orphan, r.group, n.e})
 	}
 	raw, _ := json.Marshal(fields)

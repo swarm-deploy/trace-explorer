@@ -11,9 +11,13 @@ No assistant or MCP connection is required.
 Paste a 32-digit hexadecimal **Trace ID** and choose **Открыть** to go
 straight to a trace. If you have no ID, choose a service and a time
 window from 15 minutes to 24 hours. All search filters are visible
-on the main page, including on mobile. You can type a name
-if discovery is incomplete. Add an exact operation or select **Только ERROR**,
-then choose **Найти**.
+on the main page, including on mobile. You can type a service name.
+
+Open **Операция** and type part of a name to narrow the list. Select the
+exact operation or **Все операции** to clear the filter. Changing the service
+also clears the operation. If the list is incomplete or unavailable, use
+**Ввести операцию вручную** to enter an exact name. Optionally select
+**Только ERROR**, then choose **Найти**.
 
 The first search uses the first discovered service and the last hour.
 The list shows up to 100 candidates. The displayed operation belongs to the
@@ -50,9 +54,11 @@ must each fit within 16 MiB. An oversized trace fails as a whole. Each
 attribute set shows at most 128 entries, with up to 64 events and 64 links
 per span. Dropped entries and excluded keys trigger an omission notice.
 
-The browser receives selected diagnostic labels, short names, numeric
-values and flags. Sensitive keys such as SQL statements and request headers
-are omitted. Unrecognized string values, structured payloads and model
-messages are hidden. Free-form error messages can yield a short diagnosis.
-**Ключи** does not bypass these limits. Treat the remaining telemetry
-and shared links as private.
+The browser shows string, numeric and boolean attributes by default,
+including custom keys. For example, **Сеть** and **ID сети** show the
+recorded Swarm network name and ID. A value can be visible even when
+the backend cannot accept its key or value in a search filter.
+
+The [attribute exclusions](compression.md#attribute-values) also apply
+when **Ключи** is on. Custom fields may contain private data. Keep secrets
+out of telemetry and share trace links only with authorized readers.

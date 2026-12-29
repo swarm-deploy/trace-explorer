@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
@@ -34,24 +33,8 @@ func SafeName(s string) string {
 func attributes(attrs []*common.KeyValue) map[string]string {
 	out := map[string]string{}
 	for _, a := range attrs {
-		k, v := a.GetKey(), a.GetValue()
-		switch k {
-		case "error.type", "db.system", "db.system.name", "exception.type", "rpc.system", "http.request.method":
-			if s := SafeName(v.GetStringValue()); s != "" {
-				out[k] = s
-			}
-		case "http.response.status_code", "http.status_code", "rpc.grpc.status_code", "db.response.status_code":
-			s := v.GetStringValue()
-			if _, ok := v.GetValue().(*common.AnyValue_IntValue); ok {
-				s = strconv.FormatInt(v.GetIntValue(), 10)
-			}
-			if _, err := strconv.ParseUint(s, 10, 32); err == nil && len(s) <= 5 {
-				out[k] = s
-			}
-		case "exception.message", "error.message":
-			if d := diagnostic.Diagnosis(v.GetStringValue()); d != "" {
-				out[k] = d
-			}
+		if value, ok := diagnostic.AttributeValue(a); ok {
+			out[a.Key] = value
 		}
 	}
 	return out
@@ -63,8 +46,9 @@ type event struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 type link struct {
-	Trace string `json:"trace_id"`
-	Span  string `json:"span_id"`
+	Trace      string            `json:"trace_id"`
+	Span       string            `json:"span_id"`
+	Attributes map[string]string `json:"attributes,omitempty"`
 }
 type evidence struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
@@ -108,7 +92,7 @@ func inspect(s *otlp.Span) evidence {
 			e.MoreLinks++
 			continue
 		}
-		e.Links = append(e.Links, link{hex.EncodeToString(l.TraceId), hex.EncodeToString(l.SpanId)})
+		e.Links = append(e.Links, link{Trace: hex.EncodeToString(l.TraceId), Span: hex.EncodeToString(l.SpanId), Attributes: attributes(l.Attributes)})
 	}
 	return e
 }
@@ -137,7 +121,9 @@ func Details(data *otlp.TracesData, spanIDs []string) ([]byte, []string, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	spans := []detail{}
+	const maxBytes = 1 << 20
+	remaining := maxBytes
+	spans := []json.RawMessage{}
 	missing := []string{}
 	for _, id := range spanIDs {
 		b, err := hex.DecodeString(id)
@@ -150,10 +136,19 @@ func Details(data *otlp.TracesData, spanIDs []string) ([]byte, []string, error) 
 			missing = append(missing, id)
 			continue
 		}
-		spans = append(spans, detail{id, n.parent, n.service, SafeName(n.s.Name), n.status(), n.s.StartTimeUnixNano, n.duration(), n.e})
+		// Check each entry before expanding repeated IDs with large attributes.
+		raw, err := json.Marshal(detail{id, n.parent, n.service, SafeName(n.s.Name), n.status(), n.s.StartTimeUnixNano, n.duration(), n.e})
+		if err != nil {
+			return nil, nil, err
+		}
+		remaining -= len(raw)
+		if remaining < 0 {
+			return nil, nil, ErrLimit
+		}
+		spans = append(spans, raw)
 	}
 	raw, err := json.Marshal(map[string]any{"trace_id": t.id, "spans": spans})
-	if len(raw) > 1<<20 {
+	if len(raw) > maxBytes {
 		return nil, nil, ErrLimit
 	}
 	return raw, missing, err

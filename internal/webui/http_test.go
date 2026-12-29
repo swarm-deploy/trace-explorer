@@ -46,7 +46,7 @@ func TestBrowserTrace(t *testing.T) {
 	db := batch.Spans[1]
 	db.Attributes = append(db.Attributes,
 		&common.KeyValue{Key: "orders.sequence", Value: &common.AnyValue{Value: &common.AnyValue_IntValue{IntValue: 9007199254740993}}},
-		&common.KeyValue{Key: "orders.comment", Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: "private text"}}},
+		&common.KeyValue{Key: "orders.comment", Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: "retry requested"}}},
 		&common.KeyValue{Key: "gen_ai.input.messages", Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: "user content"}}},
 	)
 	db.Links = []*otlp.Span_Link{{TraceId: db.TraceId, SpanId: db.ParentSpanId, Attributes: db.Attributes}}
@@ -55,7 +55,7 @@ func TestBrowserTrace(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(w.Code, w.Header())
 	}
-	for _, secret := range []string{testtrace.Secret, "INSERT INTO", "authorization", "private text", "user content", "null value in column"} {
+	for _, secret := range []string{testtrace.Secret, "INSERT INTO", "authorization", "user content", "null value in column"} {
 		if strings.Contains(w.Body.String(), secret) {
 			t.Fatalf("private value %q in browser response", secret)
 		}
@@ -81,8 +81,45 @@ func TestBrowserTrace(t *testing.T) {
 		fields[a.Key] = a
 	}
 	if !fields["error.type"].Filter || fields["orders.sequence"].Value != "9007199254740993" ||
-		fields["orders.comment"].Value != "[redacted]" || fields["gen_ai.input.messages"].Filter {
+		fields["orders.comment"].Value != "retry requested" || fields["gen_ai.input.messages"].Filter {
 		t.Fatal(fields)
+	}
+}
+
+func TestBrowserNetworkAttributes(t *testing.T) {
+	s := &source{data: testtrace.New(time.Unix(1_750_000_000, 0))}
+	batch := s.data.ResourceSpans[0]
+	sp := batch.ScopeSpans[0].Spans[0]
+	sp.Name = "swarm.GetNetwork"
+	sp.Attributes = testtrace.NetworkAttributes()
+	batch.Resource.Attributes = append(batch.Resource.Attributes, sp.Attributes[2])
+	batch.ScopeSpans[0].Scope = &common.InstrumentationScope{Attributes: sp.Attributes[2:3]}
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/traces/"+testtrace.ID, nil))
+	var view traceView
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || strings.Contains(w.Body.String(), testtrace.Secret) {
+		t.Fatal("invalid or unsafe response", err)
+	}
+	result := view.Spans[0]
+	attrs := map[string]attribute{}
+	for _, a := range result.Attributes {
+		attrs[a.Key] = a
+	}
+	if attrs["swarm-deploy.resource.network.name"].Value != "prod_frontend" ||
+		attrs["swarm-deploy.resource.network.id"].Value != "6ksmpy4s11oxq58agsipjda0l" ||
+		attrs["custom.revision"].Value != "c4f873f23678e347d31a06f2ce90ab1c5cb652ce" {
+		t.Error("missing network identity or custom revision")
+	}
+	for _, list := range [][]attribute{result.Attributes, view.Resources[result.Resource], view.Scopes[result.Scope].Attributes} {
+		found := false
+		for _, a := range list {
+			if a.Key == "custom:region" && a.Value == "Москва / зона №2" && !a.Filter {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("a displayable attribute must not need valid search syntax")
+		}
 	}
 }
 

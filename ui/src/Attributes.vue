@@ -37,8 +37,8 @@ const sections = computed(() => groups(props.attrs, !!props.resource, props.quer
         </th>
         <td>
           <div class="field-value">
-            <span :class="{ muted: attr.value === '[redacted]' }">{{ attr.value === '[redacted]' ? 'Скрыто' : attr.value }}</span>
-            <span v-if="attr.value !== '[redacted]'" class="field-actions">
+            <span>{{ attr.value }}</span>
+            <span class="field-actions">
               <AppCopyButton :value="attr.value" :label="'Скопировать ' + attr.key" copied-label="Скопировано" />
               <AppButton v-if="filterable && attr.filter" compact icon-only variant="ghost"
                 :aria-label="'Найти трейсы по ' + attr.key" title="Найти трейсы с этим значением" @click="$emit('filter', attr)">

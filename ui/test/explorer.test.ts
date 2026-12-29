@@ -70,3 +70,15 @@ test('separates the Swarm service running the emitter from its operation target'
   assert.deepEqual(groups(resource.attributes, true, '').map(g => g.title), ['Сервис', 'Docker Swarm'])
   assert.deepEqual(groups(operation.attributes, false, '').map(g => g.title), ['Инструмент GenAI', 'Объект операции'])
 })
+
+test('shows the operation target network and keeps unclassified fields searchable', () => {
+  const attrs = span('swarm.GetNetwork', '', 0, {
+    'swarm-deploy.resource.network.id': '6ksmpy4s11oxq58agsipjda0l',
+    'swarm-deploy.resource.network.name': 'prod_frontend', 'custom:region': 'Москва / зона №2',
+  }).attributes
+  const [network, other] = groups(attrs, false, '')
+  assert.equal(network.title, 'Объект операции')
+  assert.deepEqual(network.rows.map(a => [a.label, a.value]), [['Сеть', 'prod_frontend'], ['ID сети', '6ksmpy4s11oxq58agsipjda0l']])
+  assert.equal(other.title, 'Прочие атрибуты')
+  assert.equal(groups(attrs, false, 'москва')[0].rows[0].key, 'custom:region')
+})

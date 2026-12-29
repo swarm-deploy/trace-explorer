@@ -50,8 +50,8 @@ nav.bar { min-height: 54px; padding-block: 8px; color: var(--sd-muted) }
 @container sd-filters (560px < width <= 980px) {
   .filters .sd-filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-.filters label, .range { color: var(--sd-secondary); font-size: .8rem; font-weight: 550; min-width: 0 }
-.field, .range > * { margin-top: 5px }
+.filters label, .filter-select { color: var(--sd-secondary); font-size: .8rem; font-weight: 550; min-width: 0 }
+.field, .filter-select > * { margin-top: 5px }
 .field {
   display: block; width: 100%; height: var(--sd-h); padding: 0 12px;
   background: var(--sd-field); color: var(--sd-text); font-weight: 400; font-size: .875rem;
