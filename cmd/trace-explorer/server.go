@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/swarm-deploy/trace-explorer/internal/jaeger"
@@ -15,16 +16,20 @@ import (
 	"github.com/swarm-deploy/trace-explorer/internal/read"
 	"github.com/swarm-deploy/trace-explorer/internal/sourcehttp"
 	"github.com/swarm-deploy/trace-explorer/internal/tempo"
+	"github.com/swarm-deploy/trace-explorer/internal/webui"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/grpc"
 )
 
+type httpConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Address string `yaml:"address"`
+}
+
 type config struct {
-	MCP struct {
-		Enabled bool   `yaml:"enabled"`
-		Address string `yaml:"address"`
-	} `yaml:"mcp"`
+	MCP  httpConfig `yaml:"mcp"`
+	UI   httpConfig `yaml:"ui"`
 	GRPC struct {
 		Address string `yaml:"address"`
 	} `yaml:"grpc"`
@@ -52,6 +57,9 @@ func loadConfig(path string) (config, error) {
 	if cfg.MCP.Enabled && cfg.MCP.Address == "" {
 		cfg.MCP.Address = "127.0.0.1:8080"
 	}
+	if cfg.UI.Enabled && cfg.UI.Address == "" {
+		cfg.UI.Address = "127.0.0.1:8081"
+	}
 	return cfg, nil
 }
 
@@ -78,40 +86,59 @@ func serve(ctx context.Context, cfg config) error {
 	defer func() { _ = listener.Close() }()
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(64<<10), grpc.MaxSendMsgSize(read.MaxResponseBytes), grpc.ConnectionTimeout(10*time.Second))
 	pb.RegisterTraceReadServiceServer(server, service)
-	done := make(chan error, 2)
-
-	if cfg.MCP.Enabled {
-		web, err := net.Listen("tcp", cfg.MCP.Address)
-		if err != nil {
-			return fmt.Errorf("listen MCP: %w", err)
+	var httpServers []*http.Server
+	done := make(chan error, 3)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var draining sync.WaitGroup
+		for _, srv := range httpServers {
+			draining.Go(func() {
+				if err := srv.Shutdown(shutdown); err != nil {
+					_ = srv.Close()
+				}
+			})
 		}
-		defer func() { _ = web.Close() }()
-		httpServer := &http.Server{
-			Handler: mcpserver.Handler(service), ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second,
-			MaxHeaderBytes: 16 << 10,
-		}
-
-		go func() { done <- httpServer.Serve(web) }()
-		defer func() {
-			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := httpServer.Shutdown(shutdown); err != nil {
-				_ = httpServer.Close()
-			}
-		}()
-	}
-	go func() { done <- server.Serve(listener) }()
-	select {
-	case err := <-done:
-		server.Stop()
-		return fmt.Errorf("trace transport stopped: %w", err)
-	case <-ctx.Done():
 		timer := time.AfterFunc(5*time.Second, server.Stop)
 		defer timer.Stop()
 		server.GracefulStop()
-		// Wait for gRPC to release its listener. HTTP drains on return.
-		<-done
+		draining.Wait()
+	}()
+
+	startHTTP := func(name, address string, handler http.Handler) error {
+		ln, err := net.Listen("tcp", address)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", name, err)
+		}
+		srv := &http.Server{
+			Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+			WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+		}
+		httpServers = append(httpServers, srv)
+		workers.Go(func() { done <- fmt.Errorf("%s: %w", name, srv.Serve(ln)) })
+		return nil
+	}
+	if cfg.MCP.Enabled {
+		if err := startHTTP("MCP", cfg.MCP.Address, mcpserver.Handler(service)); err != nil {
+			return err
+		}
+	}
+	if cfg.UI.Enabled {
+		handler, err := webui.Handler(service)
+		if err != nil {
+			return fmt.Errorf("prepare UI: %w", err)
+		}
+		if err := startHTTP("UI", cfg.UI.Address, handler); err != nil {
+			return err
+		}
+	}
+	workers.Go(func() { done <- server.Serve(listener) })
+	select {
+	case err := <-done:
+		return fmt.Errorf("trace transport stopped: %w", err)
+	case <-ctx.Done():
 		return nil
 	}
 }

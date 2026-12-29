@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
 	"github.com/swarm-deploy/trace-explorer/internal/otlpjson"
 	"github.com/swarm-deploy/trace-explorer/pkg/compress"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
@@ -220,29 +221,22 @@ func limit(n uint32) (int, error) {
 }
 
 // Filters may appear in source request URLs and tool results. Restrict them
-// before either transport can forward a credential, query or endpoint.
+// before any transport can forward a credential, query or endpoint.
 var (
-	keySyntax     = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./-]*$`)
-	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	sensitiveKey  = regexp.MustCompile(`(?i)(^|[_.\-/])(auth|headers?|session|dsn|connection[._-]?string|endpoint|query|traceql|statement|sql|q)([_.\-/]|$)|(^|[_.\-/])(url|uri)([_.-]full)?$`)
-	valueSyntax   = regexp.MustCompile(`^[\pL\pN_./:*-][\pL\pN_./:*{} -]*$`)
-	credential    = regexp.MustCompile(`(?i)(^|[.:_ /-])(authorization|credentials?|password|passwd|secret|cookie|token|(?:api|access|private)[._ -]?key)([.:_ /-]|$)|\b(?:bearer|basic) +|^(?:sk-|gh[pousr]_|github_pat_|eyJ[A-Za-z0-9_-]+\.)`)
-	rawQuery      = regexp.MustCompile(`(?i)\b(select|exec|drop|alter|truncate|grant|revoke|insert +into|delete +from|create +table|update +.+ +set) +`)
-	address       = regexp.MustCompile(`(?i)//|^(?:https?|file|ftp|postgres(?:ql)?|mysql|redis|grpc):|^[a-z0-9_.-]+:[0-9]+(?:/|$)`)
+	keySyntax   = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./-]*$`)
+	valueSyntax = regexp.MustCompile(`^[\pL\pN_./:*-][\pL\pN_./:*{} -]*$`)
+	address     = regexp.MustCompile(`(?i)//|^(?:https?|file|ftp|postgres(?:ql)?|mysql|redis|grpc):|^[a-z0-9_.-]+:[0-9]+(?:/|$)`)
 )
 
 func validName(s string) bool {
-	return len(s) <= 256 && valueSyntax.MatchString(s) && !credential.MatchString(s) && !rawQuery.MatchString(s) && !address.MatchString(s)
+	return len(s) <= 256 && valueSyntax.MatchString(s) && !diagnostic.SensitiveText(s) && !address.MatchString(s)
 }
 
-func validKey(key string) bool {
-	if len(key) > 256 || !keySyntax.MatchString(key) || strings.Contains(key, "//") {
-		return false
-	}
-	// Check complete components, including accessToken and clientSecret.
-	// Preserve the original spelling when issuing an exact filter.
-	parts := camelBoundary.ReplaceAllString(key, "$1.$2")
-	return !sensitiveKey.MatchString(parts) && !credential.MatchString(parts)
+// CanFilterAttribute reports whether a scalar may be submitted as an exact
+// filter. Individual backends may impose additional restrictions.
+func CanFilterAttribute(key, value string) bool {
+	return len(key) <= 256 && keySyntax.MatchString(key) && !strings.Contains(key, "//") &&
+		!diagnostic.SensitiveFilterKey(key) && validName(value)
 }
 
 func validateSearch(in *pb.SearchTracesRequest) error {
@@ -263,7 +257,7 @@ func validateSearch(in *pb.SearchTracesRequest) error {
 	}
 	for _, attrs := range []map[string]string{in.SpanAttributes, in.ResourceAttributes} {
 		for k, v := range attrs {
-			if !validKey(k) || !validName(v) {
+			if !CanFilterAttribute(k, v) {
 				return status.Error(codes.InvalidArgument, "invalid attribute filter")
 			}
 		}

@@ -35,15 +35,26 @@ and `omitted_spans` to obtain `source_spans`. `group_rows` counts aggregates.
 Failed spans take priority, then diagnostic signals, ancestors, slow spans
 and secondary branches. A large row can be skipped so smaller rows still fit.
 
-Error, slow and grouped rows carry original span IDs. Numeric references
+Rows with attributes, errors, slow spans or groups carry original span IDs. Numeric references
 belong to one result only. Keep the corresponding ID map when using gRPC
 or Go. Parent links reflect the recording, including cycles. A missing
 parent retains its original ID.
 
 [Span details](mcp.md#from-a-service-to-a-span) use up to 16 original IDs.
-They include selected diagnostic attributes and up to eight events and
-eight links per span. Free-form messages are reduced to known diagnoses.
-Keep sensitive data out of instrumentation.
+They include up to eight events and eight links per span. If the combined
+details exceed 1 MiB, request fewer spans at a time.
+
+## Attribute values
+
+Compressed rows and span details include string, numeric and boolean
+attributes on spans, events and links by default. Application-specific
+keys work without registration. The profile and byte budget still
+determine which rows fit.
+
+The browser and compressed views omit nested and binary values, recognizable
+credentials, headers, SQL statements, full URLs and model payloads.
+Error and exception messages can yield a short diagnosis. These checks
+cannot detect every secret. Remove private data before exporting telemetry.
 
 ## Compress OTLP directly in Go
 

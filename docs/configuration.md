@@ -16,6 +16,9 @@ grpc:
 mcp:
   enabled: true
   address: "127.0.0.1:8080"
+ui:
+  enabled: true
+  address: "127.0.0.1:8081"
 datasource:
   provider: tempo
   endpoint: http://127.0.0.1:10428/select/tempo
@@ -30,12 +33,16 @@ Starting the process alone does not test the backend connection.
 | Setting | Behavior |
 | --- | --- |
 | `grpc.address` | Required TCP listener. gRPC is always enabled. |
-| `mcp.enabled` | Defaults to `false`. Omit the entire `mcp` block for gRPC alone. |
+| `mcp.enabled` | Defaults to `false`. Enables the MCP HTTP server. |
 | `mcp.address` | Defaults to `127.0.0.1:8080` when enabled. The HTTP path is always `/mcp`. |
+| `ui.enabled` | Defaults to `false`. Enables the [web UI](ui.md) independently of MCP. |
+| `ui.address` | Defaults to `127.0.0.1:8081` when enabled. Open `/` on this listener. An address alone does not enable it. |
 | `datasource.provider` | Required. Use `jaeger` or `tempo`. VictoriaTraces uses `tempo`. |
 | `datasource.endpoint` | Required HTTP(S) base URL. Keep any path prefix. Credentials, query strings and fragments are rejected. Redirects are not followed. |
 
-Use one YAML document. Unknown keys fail startup. Restart after editing.
+Omit both `mcp` and `ui` for gRPC alone. Use a separate TCP address for
+each enabled listener. A bind failure stops startup. Use one YAML document.
+Unknown keys fail startup. Restart after editing.
 On SIGINT or SIGTERM the service allows up to five seconds for active requests.
 
 ## Run in Docker
@@ -52,12 +59,13 @@ to an existing backend, remove the demo storage service, its `depends_on`
 entry and `seed`. Join the backend's network if you use its service name.
 
 - Inside a container, `127.0.0.1` means the container itself. Use `:9090`
-  and, if enabled, `:8080` for clients on the same private Docker network.
-  They can reach `trace-explorer:9090` and `http://trace-explorer:8080/mcp`.
+  for gRPC, `:8080` for MCP and `:8081` for the UI on a private Docker
+  network. Publish `127.0.0.1:8081:8081` to reach the UI from the host.
+  Remove the port mapping and the `ui` block to turn off the demo UI.
 - For a file mount, make the file readable by UID 65532 and mount it
   read-only at the path passed to `--config`. See the [gRPC-only Jaeger
   configuration](../jaeger.example.yaml).
-- Neither listener implements TLS or client authentication. Any gRPC
+- No listener implements TLS or client authentication. Any gRPC
   client can read raw OTLP. Limit access to trusted clients. For remote
   use, enforce authentication and TLS at a proxy and prevent direct access
   to the listeners. Trace Explorer needs no Docker socket.
