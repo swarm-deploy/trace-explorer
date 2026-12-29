@@ -19,6 +19,7 @@ services:
     # No authentication. Only publish to loopback for local clients and live tests.
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
       - "127.0.0.1:19090:9090"
 
   seed:
@@ -42,6 +43,9 @@ configs:
       mcp:
         enabled: true
         address: ":8080"
+      ui:
+        enabled: true
+        address: ":8081"
       datasource:
         provider: jaeger
         endpoint: http://jaeger:16686

@@ -220,7 +220,7 @@ func limit(n uint32) (int, error) {
 }
 
 // Filters may appear in source request URLs and tool results. Restrict them
-// before either transport can forward a credential, query or endpoint.
+// before any transport can forward a credential, query or endpoint.
 var (
 	keySyntax     = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./-]*$`)
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
@@ -235,7 +235,8 @@ func validName(s string) bool {
 	return len(s) <= 256 && valueSyntax.MatchString(s) && !credential.MatchString(s) && !rawQuery.MatchString(s) && !address.MatchString(s)
 }
 
-func validKey(key string) bool {
+// ValidAttributeKey reports whether a key may appear in a filter or browser view.
+func ValidAttributeKey(key string) bool {
 	if len(key) > 256 || !keySyntax.MatchString(key) || strings.Contains(key, "//") {
 		return false
 	}
@@ -243,6 +244,12 @@ func validKey(key string) bool {
 	// Preserve the original spelling when issuing an exact filter.
 	parts := camelBoundary.ReplaceAllString(key, "$1.$2")
 	return !sensitiveKey.MatchString(parts) && !credential.MatchString(parts)
+}
+
+// CanFilterAttribute reports whether a scalar may be submitted as an exact
+// filter. Individual backends may impose additional restrictions.
+func CanFilterAttribute(key, value string) bool {
+	return ValidAttributeKey(key) && validName(value)
 }
 
 func validateSearch(in *pb.SearchTracesRequest) error {
@@ -263,7 +270,7 @@ func validateSearch(in *pb.SearchTracesRequest) error {
 	}
 	for _, attrs := range []map[string]string{in.SpanAttributes, in.ResourceAttributes} {
 		for k, v := range attrs {
-			if !validKey(k) || !validName(v) {
+			if !CanFilterAttribute(k, v) {
 				return status.Error(codes.InvalidArgument, "invalid attribute filter")
 			}
 		}

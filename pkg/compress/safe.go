@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
 )
@@ -30,32 +31,6 @@ func SafeName(s string) string {
 	return s
 }
 
-var (
-	notNull = regexp.MustCompile(`\bnot[- ]null\b|\bsqlstate[ :=]*23502\b|^23502$`)
-	unique  = regexp.MustCompile(`\bunique constraint\b|\bsqlstate[ :=]*23505\b|^23505$`)
-)
-
-// Never forward free-form status/exception messages, including database values.
-func diagnosis(s string) string {
-	if s == "" {
-		return ""
-	}
-	s = strings.ToLower(s)
-	switch {
-	case notNull.MatchString(s):
-		return "NOT NULL constraint"
-	case unique.MatchString(s):
-		return "unique constraint"
-	case strings.Contains(s, "foreign key constraint"):
-		return "foreign key constraint"
-	case strings.Contains(s, "deadline exceeded"):
-		return "deadline exceeded"
-	case strings.Contains(s, "connection refused"):
-		return "connection refused"
-	}
-	return ""
-}
-
 func attributes(attrs []*common.KeyValue) map[string]string {
 	out := map[string]string{}
 	for _, a := range attrs {
@@ -74,7 +49,7 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 				out[k] = s
 			}
 		case "exception.message", "error.message":
-			if d := diagnosis(v.GetStringValue()); d != "" {
+			if d := diagnostic.Diagnosis(v.GetStringValue()); d != "" {
 				out[k] = d
 			}
 		}
@@ -102,7 +77,7 @@ type evidence struct {
 }
 
 func inspect(s *otlp.Span) evidence {
-	e := evidence{Attributes: attributes(s.Attributes), Diagnosis: diagnosis(s.GetStatus().GetMessage())}
+	e := evidence{Attributes: attributes(s.Attributes), Diagnosis: diagnostic.Diagnosis(s.GetStatus().GetMessage())}
 	for _, a := range s.Attributes {
 		if strings.HasPrefix(a.GetKey(), "exception.") {
 			e.Exception = true

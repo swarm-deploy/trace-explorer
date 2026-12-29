@@ -25,6 +25,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
+      - uses: actions/setup-node@v6
+        if: matrix.target == 'build' || matrix.target == 'test'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
       - run: make ${{ matrix.target }}
       - name: Smoke-test the container
         if: matrix.target == 'build'
@@ -32,3 +38,14 @@ jobs:
           docker build --build-arg VERSION="$GITHUB_SHA" -t trace-explorer:ci .
           docker run --rm trace-explorer:ci --help
           docker run --rm trace-explorer:ci --version | grep -F "$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/trace.yaml" <<'YAML'
+          grpc: {address: ":9090"}
+          ui: {enabled: true, address: ":8081"}
+          datasource: {provider: jaeger, endpoint: "http://127.0.0.1:16686"}
+          YAML
+          chmod 644 "$RUNNER_TEMP/trace.yaml"
+          docker run -d --name explorer-ui -p 127.0.0.1:18081:8081 \
+            -v "$RUNNER_TEMP/trace.yaml:/trace.yaml:ro" trace-explorer:ci --config /trace.yaml
+          trap 'docker rm -f explorer-ui' EXIT
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:18081/ | grep -F 'src="/assets/'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/mcp)" = 404

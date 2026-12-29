@@ -7,7 +7,8 @@ parent spans.
 
 For example, an assistant can find a failed checkout, follow the request to
 a database call and inspect that span without loading the entire trace into
-the conversation. Use **MCP** for an assistant or **gRPC** for an application.
+the conversation. Use the **web UI** to inspect the trace yourself,
+**MCP** for an assistant or **gRPC** for an application.
 
 ## Quick start
 
@@ -23,7 +24,12 @@ docker compose up -d --build
 docker compose run --rm seed
 ```
 
-Ask Trace Explorer which services it can see. This works without an AI client.
+Open [Trace Explorer](http://127.0.0.1:8081/), select `checkout` and open
+a result. The [web UI](docs/ui.md) shows the span waterfall and groups
+attributes by OpenTelemetry semantic convention. The demo enables the UI
+explicitly. It is off by default in your own configuration.
+
+To check the MCP connection from a terminal, ask which services are visible.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/mcp \
@@ -45,8 +51,8 @@ Add `http://127.0.0.1:8080/mcp` as a Streamable HTTP server in your
 > Find a failed checkout trace from the last hour. Show me the slowest operation,
 > how long it took and the trace ID.
 
-The demo publishes MCP only on loopback. Keep both APIs private. Neither
-requires authentication, and gRPC clients can read raw traces.
+The demo publishes MCP and the UI on loopback. Keep all listeners private.
+They have no built-in authentication, and gRPC clients can read raw traces.
 Run `docker compose down` to remove the demo and its traces.
 
 ## Use your own backend
@@ -63,6 +69,7 @@ for a complete YAML file and [backend differences](docs/backends.md) for search 
 
 ## Guides
 
+- [Explore a trace in the browser](docs/ui.md)
 - [Find traces and inspect spans with MCP](docs/mcp.md)
 - [Query traces from an application with gRPC](docs/grpc.md)
 - [Choose a trace view or compress OTLP in Go](docs/compression.md)

@@ -2,12 +2,19 @@ VERSION ?= dev
 LINT_VERSION := v2.14.0
 GOLANGCI_LINT := $(CURDIR)/.tools/$(LINT_VERSION)/golangci-lint
 
-.PHONY: build test lint check
+.PHONY: build ui test lint check
+# Vite replaces the asset directory read by go:embed during check.
+.NOTPARALLEL: check
 
-build:
+build: ui
 	CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/trace-explorer ./cmd/trace-explorer
 
+ui:
+	npm --prefix ui ci
+	npm --prefix ui run build
+
 test:
+	npm --prefix ui test
 	go test -race ./...
 	go -C pkg/grpc-api test -race ./...
 

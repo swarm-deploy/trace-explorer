@@ -1,6 +1,7 @@
 # Contributing to Trace Explorer
 
-Use Go 1.27.5 or later, GNU Make and a C compiler for the race detector.
+Use Go 1.27.5 or later, Node.js 24 with npm, GNU Make and a C compiler
+for the race detector.
 Read [AGENTS.md](AGENTS.md) for the development and review workflow.
 
 ## Build and test
@@ -12,13 +13,20 @@ make check
 ```
 
 `make build` writes `bin/trace-explorer`. Pass `VERSION` to override `dev`.
+It runs `make ui` first to install locked dependencies (including the
+published `@swarm-deploy/uikit` archive from GitHub), type-check the Vue
+app and build the assets embedded by Go. Rebuild the binary after UI edits.
+A plain `go build` from a fresh checkout supports gRPC and MCP alone.
+Enabling the UI in that binary fails at startup. The Docker build includes
+the assets and needs no Node.js runtime in the final image.
+
 `make check` runs build, lint and race-enabled tests. The first lint run
 installs the pinned golangci-lint in `.tools/` and needs access to a Go
 module proxy or a populated cache. Normal tests use local fixtures.
 
 | Task | Command |
 | --- | --- |
-| Test both modules with the race detector | `make test` |
+| Test grouping and timeline logic, then both Go modules with the race detector | `make test` |
 | Check module metadata, vet, lint and formatting | `make lint` |
 | Compare trace view sizes and benchmark compression | `go test ./pkg/compress -run TestSize -bench=. -benchmem -v` |
 | Check MCP configuration and transport without an LLM | `go test ./cmd/trace-explorer -run '^TestMCP(Config\|Transport)$' -count=1` |

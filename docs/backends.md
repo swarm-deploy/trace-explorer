@@ -6,7 +6,8 @@ to connect an existing installation.
 
 ## Try a different backend
 
-Run one demo at a time. They share host port 8080. Run
+Run one demo at a time. They share loopback ports 8080 (MCP) and 8081
+([web UI](ui.md)). Run
 `docker compose down` in the active demo directory to remove it and its traces.
 
 From the repository root, choose the directory for your backend.
