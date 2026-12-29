@@ -19,7 +19,7 @@ const SuccessID = "55555555666666667777777788888888"
 // DBSpan identifies the failed database operation.
 const DBSpan = "3333333333333333"
 
-// Secret is synthetic private data that must never appear in tool output.
+// Secret is a synthetic marker for checking end-to-end data fidelity.
 const Secret = "TRACE_SECRET_812"
 
 func raw(id string) []byte {

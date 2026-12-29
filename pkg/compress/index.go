@@ -22,6 +22,7 @@ var (
 )
 
 type node struct {
+	resource                      *otlp.ResourceSpans
 	s                             *otlp.Span
 	scope                         *otlp.ScopeSpans
 	id, parent, service           string
@@ -37,7 +38,7 @@ func (n *node) status() string {
 func (n *node) failed() bool { return n.s.GetStatus().GetCode() == otlp.Status_STATUS_CODE_ERROR }
 func (n *node) important() bool {
 	a := n.e.Attributes
-	if n.failed() || n.e.Exception || n.e.Diagnosis != "" {
+	if n.failed() || n.e.Exception || n.e.StatusMessage != "" {
 		return true
 	}
 	if len(a) == 0 {
@@ -77,7 +78,7 @@ func index(data *otlp.TracesData) (*trace, error) {
 		service := ""
 		for _, a := range rs.GetResource().GetAttributes() {
 			if a.GetKey() == "service.name" {
-				service = SafeName(a.GetValue().GetStringValue())
+				service = a.GetValue().GetStringValue()
 				break
 			}
 		}
@@ -94,7 +95,7 @@ func index(data *otlp.TracesData) (*trace, error) {
 					return nil, ErrInvalid
 				}
 				t.id = id
-				n := &node{s: s, scope: sc, id: hex.EncodeToString(s.SpanId), parent: hex.EncodeToString(s.ParentSpanId), service: service, e: inspect(s)}
+				n := &node{s: s, scope: sc, resource: rs, id: hex.EncodeToString(s.SpanId), parent: hex.EncodeToString(s.ParentSpanId), service: service, e: inspect(s, true)}
 				if t.ids[n.id] != nil {
 					return nil, ErrDuplicate
 				}

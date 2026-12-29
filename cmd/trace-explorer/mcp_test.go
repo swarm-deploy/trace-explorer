@@ -129,8 +129,8 @@ func invoke(t *testing.T, ctx context.Context, s *mcp.ClientSession, name string
 		t.Fatalf("%s: unexpected response %+v", name, r)
 	}
 	data, err := json.Marshal(r.StructuredContent)
-	if err != nil || strings.Contains(string(data), testtrace.Secret) || strings.Contains(string(data), "INSERT INTO") {
-		t.Fatal("unsafe or malformed result")
+	if err != nil {
+		t.Fatal("malformed result")
 	}
 	return string(data)
 }
@@ -159,7 +159,7 @@ func exercise(t *testing.T, ctx context.Context, s *mcp.ClientSession, now time.
 	compact := invoke(t, ctx, s, "trace_get", args{"trace_id": testtrace.ID})
 	details := invoke(t, ctx, s, "trace_get", args{"trace_id": testtrace.ID, "span_ids": []string{testtrace.DBSpan}})
 	for _, data := range []string{compact, details} {
-		if !strings.Contains(data, testtrace.DBSpan) || !strings.Contains(data, "NOT NULL") || !strings.Contains(data, "postgresql") {
+		if !strings.Contains(data, testtrace.DBSpan) || !strings.Contains(data, "NOT NULL") || !strings.Contains(data, "postgresql") || !strings.Contains(data, "INSERT INTO") {
 			t.Fatal(data)
 		}
 	}
@@ -254,6 +254,7 @@ func TestMCPTransport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		request.Header.Set("Origin", "http://"+request.Host)
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "application/json, text/event-stream")
 		response, err := http.DefaultClient.Do(request)
@@ -285,10 +286,9 @@ func TestMCPTransport(t *testing.T) {
 	if _, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "trace_raw", Arguments: args{}}); err == nil {
 		t.Fatal("unknown tool accepted")
 	}
+	invoke(t, ctx, s, "trace_get", args{"trace_id": testtrace.ID, "span_ids": nil, "profile": nil, "max_bytes": nil})
+	invoke(t, ctx, s, "trace_search", args{"service_name": "checkout", "from": now.Add(-48 * time.Hour), "to": now, "limit": nil, "span_attributes": args{"http.response.status_code": 500, "retry": false, "db.statement": "SELECT 1"}})
 	for _, in := range []args{
-		{"trace_id": testtrace.ID, "span_ids": nil},
-		{"trace_id": testtrace.ID, "profile": nil},
-		{"trace_id": testtrace.ID, "max_bytes": nil},
 		{"trace_id": testtrace.ID, "span_ids": []string{}},
 		{"trace_id": testtrace.ID, "profile": testtrace.Secret},
 		{"trace_id": "invalid"}, {"trace_id": testtrace.ID, "profile": "full"}, {"trace_id": testtrace.ID, "max_bytes": 1 << 21},
@@ -307,10 +307,8 @@ func TestMCPTransport(t *testing.T) {
 	}
 	for _, input := range []args{
 		{"from": testtrace.Secret},
-		{"span_attributes": args{"authorization": testtrace.Secret}},
-		{"resource_attributes": args{"query": "{ status = error }"}},
-		{"operation_name": "https://untrusted.invalid"},
-		{"limit": nil},
+		{"span_attributes": args{"retry": nil}},
+		{"resource_attributes": args{"value": []int{1}}},
 	} {
 		input["service_name"] = "checkout"
 		input["to"] = now

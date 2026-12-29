@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"regexp"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
 	"github.com/swarm-deploy/trace-explorer/internal/otlpjson"
 	"github.com/swarm-deploy/trace-explorer/pkg/compress"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // MaxResponseBytes is the largest serialized response allowed on gRPC.
@@ -210,57 +211,61 @@ func (s *Service) GetSpanDetails(ctx context.Context, in *pb.GetSpanDetailsReque
 	return bounded(ctx, &pb.GetSpanDetailsResponse{Json: data, MissingSpanIds: missing, Completeness: result.Completeness})
 }
 
-func limit(n uint32) (int, error) {
-	if n > 100 {
-		return 0, status.Error(codes.ResourceExhausted, "limit exceeds 100")
+// Request only the prefix needed for this discovery page. Backends expose
+// a limit but no common cursor. The byte limit also bounds the page depth.
+func pageSize(limit, offset uint32) (int, error) {
+	if limit == 0 {
+		limit = 20
 	}
-	if n == 0 {
-		return 20, nil
+	end := uint64(offset) + uint64(limit)
+	if end > MaxResponseBytes {
+		return 0, status.Error(codes.ResourceExhausted, "page exceeds response capacity")
 	}
-	return int(n), nil
-}
-
-// Filters may appear in source request URLs and tool results. Restrict them
-// before any transport can forward a credential, query or endpoint.
-var (
-	keySyntax   = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./-]*$`)
-	valueSyntax = regexp.MustCompile(`^[\pL\pN_./:*-][\pL\pN_./:*{} -]*$`)
-	address     = regexp.MustCompile(`(?i)//|^(?:https?|file|ftp|postgres(?:ql)?|mysql|redis|grpc):|^[a-z0-9_.-]+:[0-9]+(?:/|$)`)
-)
-
-func validName(s string) bool {
-	return len(s) <= 256 && valueSyntax.MatchString(s) && !diagnostic.SensitiveText(s) && !address.MatchString(s)
-}
-
-// CanFilterAttribute reports whether a scalar may be submitted as an exact
-// filter. Individual backends may impose additional restrictions.
-func CanFilterAttribute(key, value string) bool {
-	return len(key) <= 256 && keySyntax.MatchString(key) && !strings.Contains(key, "//") &&
-		!diagnostic.SensitiveFilterKey(key) && validName(value)
+	return int(end), nil
 }
 
 func validateSearch(in *pb.SearchTracesRequest) error {
-	if !validName(in.GetServiceName()) || (in.OperationName != "" && !validName(in.OperationName)) {
-		return status.Error(codes.InvalidArgument, "service_name required and names must be safe identifiers or operation labels of up to 256 bytes")
+	if strings.TrimSpace(in.GetServiceName()) == "" {
+		return status.Error(codes.InvalidArgument, "service_name required")
 	}
 	if !in.From.IsValid() || !in.To.IsValid() || !in.From.AsTime().Before(in.To.AsTime()) {
 		return status.Error(codes.InvalidArgument, "expected valid from < to timestamps")
 	}
-	if in.To.AsTime().Sub(in.From.AsTime()) > 24*time.Hour {
-		return status.Error(codes.ResourceExhausted, "window exceeds 24h")
+	if d := in.MinDuration; d != nil && (!d.IsValid() || d.AsDuration() < 0 || !proto.Equal(d, durationpb.New(d.AsDuration()))) {
+		return status.Error(codes.InvalidArgument, "invalid min_duration")
 	}
-	if d := in.MinDuration; d != nil && (!d.IsValid() || d.AsDuration() < 0 || d.AsDuration() > 24*time.Hour) {
-		return status.Error(codes.InvalidArgument, "min_duration must be between zero and 24h")
+	if err := validateFilters(in.ResourceAttributes, in.ResourceAttributeTypes); err != nil {
+		return err
 	}
-	if len(in.SpanAttributes)+len(in.ResourceAttributes) > 16 {
-		return status.Error(codes.ResourceExhausted, "at most 16 attribute filters")
+	return validateFilters(in.SpanAttributes, in.SpanAttributeTypes)
+}
+
+func validateFilters(values, types map[string]string) error {
+	if _, ok := values[""]; ok {
+		return status.Error(codes.InvalidArgument, "attribute key required")
 	}
-	for _, attrs := range []map[string]string{in.SpanAttributes, in.ResourceAttributes} {
-		for k, v := range attrs {
-			if !CanFilterAttribute(k, v) {
-				return status.Error(codes.InvalidArgument, "invalid attribute filter")
-			}
+	for key, kind := range types {
+		value, ok := values[key]
+		if !ok {
+			return status.Error(codes.InvalidArgument, "attribute type without a value")
 		}
+		switch kind {
+		case "int":
+			if _, err := strconv.ParseInt(value, 10, 64); err == nil {
+				continue
+			}
+		case "double":
+			if n, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+				continue
+			}
+		case "bool":
+			if value == "true" || value == "false" {
+				continue
+			}
+		case "string":
+			continue
+		}
+		return status.Error(codes.InvalidArgument, "invalid attribute value or type (string, bool, int, double)")
 	}
 	return nil
 }
@@ -272,7 +277,7 @@ func (s *Service) SearchTraces(ctx context.Context, in *pb.SearchTracesRequest) 
 	if err := validateSearch(in); err != nil {
 		return nil, err
 	}
-	n, err := limit(in.Limit)
+	n, err := pageSize(in.Limit, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -291,27 +296,22 @@ func (s *Service) SearchTraces(ctx context.Context, in *pb.SearchTracesRequest) 
 			return nil, status.Error(codes.Unavailable, "source returned invalid candidate ID")
 		}
 		tr.TraceId = id
-		tr.RootService = compress.SafeName(tr.RootService)
-		tr.RootOperation = compress.SafeName(tr.RootOperation)
 	}
 	return bounded(ctx, &pb.SearchTracesResponse{Traces: traces, Completeness: completeness(partial)})
 }
 
-func safeNames(names []string, n int, partial bool) ([]string, pb.Completeness) {
-	if len(names) > n {
-		names, partial = names[:n], true
+func page(names []string, end int, offset uint32, partial bool) ([]string, pb.Completeness) {
+	if len(names) > end {
+		names, partial = names[:end], true
 	}
-	for i, s := range names {
-		names[i] = compress.SafeName(s)
-	}
-	return names, completeness(partial)
+	return names[min(int(offset), len(names)):], completeness(partial)
 }
 
 // ListServices returns bounded service names.
 func (s *Service) ListServices(ctx context.Context, in *pb.ListServicesRequest) (*pb.ListServicesResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	n, err := limit(in.GetLimit())
+	n, err := pageSize(in.GetLimit(), in.GetOffset())
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ func (s *Service) ListServices(ctx context.Context, in *pb.ListServicesRequest) 
 	if err != nil {
 		return nil, err
 	}
-	services, c := safeNames(names, n, partial)
+	services, c := page(names, n, in.GetOffset(), partial)
 	return bounded(ctx, &pb.ListServicesResponse{Services: services, Completeness: c})
 }
 
@@ -327,10 +327,10 @@ func (s *Service) ListServices(ctx context.Context, in *pb.ListServicesRequest) 
 func (s *Service) ListOperations(ctx context.Context, in *pb.ListOperationsRequest) (*pb.ListOperationsResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if !validName(in.GetServiceName()) {
+	if strings.TrimSpace(in.GetServiceName()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "valid service_name required")
 	}
-	n, err := limit(in.Limit)
+	n, err := pageSize(in.Limit, in.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +338,6 @@ func (s *Service) ListOperations(ctx context.Context, in *pb.ListOperationsReque
 	if err != nil {
 		return nil, err
 	}
-	operations, c := safeNames(names, n, partial)
+	operations, c := page(names, n, in.GetOffset(), partial)
 	return bounded(ctx, &pb.ListOperationsResponse{Operations: operations, Completeness: c})
 }

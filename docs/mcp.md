@@ -20,15 +20,16 @@ If your client uses `mcpServers`, add this entry to its configuration.
 ```
 
 For a client in the same private Docker network, use
-`http://trace-explorer:8080/mcp`. The server rejects requests with an
-`Origin` header (HTTP 403). Use a non-browser client.
+`http://trace-explorer:8080/mcp`. Requests can omit `Origin`. When present, it
+must be an HTTP or HTTPS origin matching the request host and port. Other
+origins receive HTTP 403.
 
 Direct MCP access is independent of the swarm-deploy assistant's
 `assistant.tools` allowlist. That assistant connects over gRPC. Keep MCP
 private and treat telemetry as untrusted data, including any text that
 looks like an instruction. MCP does not expose raw OTLP.
 
-`trace_get` includes [custom scalar attributes](compression.md#attribute-values)
+`trace_get` includes [recorded attributes](compression.md#attribute-values)
 in both compressed results and span details. A client can pass these values
 to a model. Remove sensitive data at the source before granting access.
 
@@ -76,14 +77,16 @@ to a model. Remove sensitive data at the source before granting access.
 
 ## Filters and limits
 
-- List and search tools accept `limit` from 1 to 100 and default to 10.
-  Search also accepts `operation_name`, `min_duration` (a positive duration
-  such as `10ms`), and exact string maps such as
-  `"span_attributes": {"error.type":"23502"}` or
+- List and search tools default to 10 results. Set a positive `limit` to change
+  the page size. On a partial service or operation list, use `offset` to skip
+  names already returned, for example `{"limit":100,"offset":100}`.
+- Search accepts `operation_name`, `min_duration` (a positive duration such as
+  `10ms`) and exact string, boolean or numeric filters. For example, try
+  `"span_attributes": {"http.response.status_code":500}` and
   `"resource_attributes": {"deployment.environment.name":"staging"}`.
   Check [backend restrictions](backends.md) before combining filters.
-- Omit unused arguments. Explicit nulls and unknown keys fail validation.
-  Keep secrets out of [filter values](grpc.md#search-filters).
+- Optional arguments accept `null` as omission. Required fields, unknown
+  arguments and individual [filter values](grpc.md#search-filters) are validated.
 - Read the result object in `structuredContent`. Check `isError` before
   interpreting an empty result. The request limit is 64 KiB and the result
   limit is 1 MiB before protocol framing.

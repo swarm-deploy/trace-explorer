@@ -1,4 +1,4 @@
-export type Attribute = { key: string; value: string; filter?: boolean }
+export type Attribute = { key: string; value: string; filter?: boolean; type?: string }
 export type Filter = { service: string; source: 'span' | 'resource'; attr: Attribute }
 export type Span = {
   id: string

@@ -152,7 +152,7 @@ func (t *trace) plan(profile string) []row {
 		n := t.nodes[i]
 		r := row{n: n}
 		switch {
-		case n.failed() && (n.e.Diagnosis != "" || n.e.Exception):
+		case n.failed() && (n.e.StatusMessage != "" || n.e.Exception):
 			r.tier = 0
 		case n.failed():
 			r.tier = 1
@@ -190,10 +190,9 @@ func (r row) encode(t *trace) json.RawMessage {
 	} else if n.orphan {
 		parent = n.parent
 	}
-	fields := []any{n.ref, parent, n.service, SafeName(n.s.Name), strings.TrimPrefix(n.s.Kind.String(), "SPAN_KIND_"), n.s.StartTimeUnixNano - t.start, n.duration(), n.status()}
-	if r.tier < 5 || r.group != nil || n.orphan || n.cycle || len(n.e.Attributes) > 0 || len(n.s.Events)+len(n.s.Links) > 0 {
-		fields = append(fields, annotation{n.id, n.slow, n.cycle, n.orphan, r.group, n.e})
-	}
+	fields := []any{n.ref, parent, n.service, n.s.Name, strings.TrimPrefix(n.s.Kind.String(), "SPAN_KIND_"), n.s.StartTimeUnixNano - t.start, n.duration(), n.status()}
+	// JSON-only clients need the original ID even for a fast, empty leaf.
+	fields = append(fields, annotation{n.id, n.slow, n.cycle, n.orphan, r.group, n.e})
 	raw, _ := json.Marshal(fields)
 	return raw
 }
@@ -229,7 +228,7 @@ func Compress(data *otlp.TracesData, options Options) (Result, error) {
 	}
 	v := view{Trace: t.id, Source: source, Start: t.start, Duration: t.end - t.start, Errors: t.failures, Roots: t.roots, Orphans: t.orphans, Cycles: t.cycles,
 		Stats:   Stats{SourceSpans: len(t.nodes), OmittedSpans: len(t.nodes), HiddenErrors: t.failures},
-		Columns: "ref,parent,service,operation,kind,offset_ns,duration_ns,status,details?", Rows: []json.RawMessage{}}
+		Columns: "ref,parent,service,operation,kind,offset_ns,duration_ns,status,details", Rows: []json.RawMessage{}}
 	if profile == "summary" {
 		v.Services = t.services
 	}

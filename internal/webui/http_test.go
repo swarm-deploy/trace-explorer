@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -56,15 +57,15 @@ func TestBrowserTrace(t *testing.T) {
 		t.Fatal(w.Code, w.Header())
 	}
 	for _, secret := range []string{testtrace.Secret, "INSERT INTO", "authorization", "user content", "null value in column"} {
-		if strings.Contains(w.Body.String(), secret) {
-			t.Fatalf("private value %q in browser response", secret)
+		if !strings.Contains(w.Body.String(), secret) {
+			t.Fatalf("missing %q in browser response", secret)
 		}
 	}
 	var view traceView
 	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Spans) != 3 || !view.PartialDetails || view.Completeness != "PARTIAL" {
+	if len(view.Spans) != 3 || view.PartialDetails || view.Completeness != "PARTIAL" {
 		t.Fatal("lost spans or partial result indication")
 	}
 	row := view.Spans[2]
@@ -72,7 +73,7 @@ func TestBrowserTrace(t *testing.T) {
 		view.Resources[row.Resource][0].Value != "orders" || view.Scopes[row.Scope].Name != "orders-lib" {
 		t.Fatal("lost identity or timing", row)
 	}
-	if row.Diagnosis != "NOT NULL constraint" || row.Events[0].Attributes[0].Value != "NotNullViolation" ||
+	if row.Diagnosis != db.Status.Message || row.Events[0].Attributes[0].Value != "NotNullViolation" ||
 		row.Links[0].Trace != testtrace.ID || row.Links[0].Span != row.Parent {
 		t.Fatal("lost diagnostics", row)
 	}
@@ -81,8 +82,27 @@ func TestBrowserTrace(t *testing.T) {
 		fields[a.Key] = a
 	}
 	if !fields["error.type"].Filter || fields["orders.sequence"].Value != "9007199254740993" ||
-		fields["orders.comment"].Value != "retry requested" || fields["gen_ai.input.messages"].Filter {
+		fields["orders.comment"].Value != "retry requested" || !fields["gen_ai.input.messages"].Filter || fields["orders.sequence"].Type != "int" {
 		t.Fatal(fields)
+	}
+}
+
+func TestInspectorKeepsLargeAttributeAndEventSets(t *testing.T) {
+	data := testtrace.New(time.Unix(1_750_000_000, 0))
+	sp := data.ResourceSpans[0].ScopeSpans[0].Spans[0]
+	for i := range 130 {
+		sp.Attributes = append(sp.Attributes, &common.KeyValue{Key: fmt.Sprintf("key%d", i), Value: sp.Attributes[0].Value})
+		sp.Events = append(sp.Events, &otlp.Span_Event{Name: fmt.Sprintf("event%d", i)})
+		sp.Links = append(sp.Links, &otlp.Span_Link{TraceId: sp.TraceId, SpanId: sp.SpanId})
+	}
+	view, err := project(t.Context(), &pb.GetTraceResponse{Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := view.Spans[0]
+	if view.PartialDetails || len(row.Attributes) != len(sp.Attributes) ||
+		len(row.Events) != len(sp.Events) || len(row.Links) != len(sp.Links) {
+		t.Fatal("inspector dropped recorded details")
 	}
 }
 
@@ -97,8 +117,8 @@ func TestBrowserNetworkAttributes(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/traces/"+testtrace.ID, nil))
 	var view traceView
-	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || strings.Contains(w.Body.String(), testtrace.Secret) {
-		t.Fatal("invalid or unsafe response", err)
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || !strings.Contains(w.Body.String(), testtrace.Secret) {
+		t.Fatal("missing attributes", err)
 	}
 	result := view.Spans[0]
 	attrs := map[string]attribute{}
@@ -113,12 +133,12 @@ func TestBrowserNetworkAttributes(t *testing.T) {
 	for _, list := range [][]attribute{result.Attributes, view.Resources[result.Resource], view.Scopes[result.Scope].Attributes} {
 		found := false
 		for _, a := range list {
-			if a.Key == "custom:region" && a.Value == "Москва / зона №2" && !a.Filter {
+			if a.Key == "custom:region" && a.Value == "Москва / зона №2" && a.Filter {
 				found = true
 			}
 		}
 		if !found {
-			t.Error("a displayable attribute must not need valid search syntax")
+			t.Error("lost exact search for custom keys")
 		}
 	}
 }
@@ -135,7 +155,7 @@ func TestBrowserSearch(t *testing.T) {
 		{query, "text/plain", "", 415},
 		{strings.Repeat("x", 65537), "application/json", "", 413},
 		{`{"traceql":"unsupported"}`, "application/json", "", 400},
-		{strings.Replace(query, "error.type", "auth.token", 1), "application/json", "", 400},
+		{strings.Replace(query, "error.type", "", 1), "application/json", "", 400},
 		{query, "application/json", "", 200},
 	} {
 		w := httptest.NewRecorder()
@@ -182,4 +202,25 @@ func TestBrowserRoutesAndFailures(t *testing.T) {
 	batch := s.data.ResourceSpans[1].ScopeSpans[0]
 	batch.Spans[0].SpanId = batch.Spans[1].SpanId
 	check(path, 502)
+}
+
+func TestBrowserLargeSpan(t *testing.T) {
+	s := &source{data: testtrace.New(time.Unix(1, 0))}
+	db := s.data.ResourceSpans[1].ScopeSpans[0].Spans[1]
+	db.Name = "GetSecretValue"
+	for range 130 {
+		db.Attributes = append(db.Attributes, db.Attributes[0])
+		db.Events = append(db.Events, db.Events[0])
+		db.Links = append(db.Links, &otlp.Span_Link{TraceId: db.TraceId, SpanId: db.ParentSpanId})
+	}
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/traces/"+testtrace.ID, nil))
+	var view traceView
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	row := view.Spans[2]
+	if row.Name != db.Name || len(row.Attributes) != len(db.Attributes) || len(row.Events) != len(db.Events) || len(row.Links) != 130 || view.PartialDetails {
+		t.Fatal("incomplete browser view")
+	}
 }

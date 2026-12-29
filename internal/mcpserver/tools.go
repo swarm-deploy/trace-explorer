@@ -1,4 +1,4 @@
-// Package mcpserver exposes safe read operations over stateless MCP.
+// Package mcpserver exposes read operations over stateless MCP.
 package mcpserver
 
 import (
@@ -7,6 +7,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,22 +22,24 @@ import (
 )
 
 type listInput struct {
-	Limit *uint32 `json:"limit,omitempty" jsonschema:"1 to 100 results (default 10)"`
+	Offset uint32  `json:"offset,omitempty" jsonschema:"Number of names to skip"`
+	Limit  *uint32 `json:"limit,omitempty" jsonschema:"Page size (default 10)"`
 }
 type operationsInput struct {
+	Offset  uint32  `json:"offset,omitempty" jsonschema:"Number of names to skip"`
 	Service string  `json:"service_name" jsonschema:"OpenTelemetry service.name"`
-	Limit   *uint32 `json:"limit,omitempty" jsonschema:"1 to 100 results (default 10)"`
+	Limit   *uint32 `json:"limit,omitempty" jsonschema:"Page size (default 10)"`
 }
 type searchInput struct {
-	Service     string            `json:"service_name" jsonschema:"OpenTelemetry service.name"`
-	From        time.Time         `json:"from" jsonschema:"UTC RFC3339 start"`
-	To          time.Time         `json:"to" jsonschema:"UTC RFC3339 end (window up to 24h)"`
-	Operation   string            `json:"operation_name,omitempty"`
-	Errors      bool              `json:"errors_only,omitempty"`
-	MinDuration string            `json:"min_duration,omitempty" jsonschema:"Minimum trace duration e.g. 10ms"`
-	Resource    map[string]string `json:"resource_attributes,omitempty" jsonschema:"Exact string filters on the matching resource"`
-	Span        map[string]string `json:"span_attributes,omitempty" jsonschema:"Exact string filters on the matching span"`
-	Limit       *uint32           `json:"limit,omitempty" jsonschema:"1 to 100 candidates (default 10)"`
+	Service     string                     `json:"service_name" jsonschema:"OpenTelemetry service.name"`
+	From        time.Time                  `json:"from" jsonschema:"UTC RFC3339 start"`
+	To          time.Time                  `json:"to" jsonschema:"UTC RFC3339 end"`
+	Operation   string                     `json:"operation_name,omitempty"`
+	Errors      bool                       `json:"errors_only,omitempty"`
+	MinDuration string                     `json:"min_duration,omitempty" jsonschema:"Minimum trace duration e.g. 10ms"`
+	Resource    map[string]json.RawMessage `json:"resource_attributes,omitempty" jsonschema:"Exact string, number or boolean filters on the matching resource"`
+	Span        map[string]json.RawMessage `json:"span_attributes,omitempty" jsonschema:"Exact string, number or boolean filters on the matching span"`
+	Limit       *uint32                    `json:"limit,omitempty" jsonschema:"Candidate count (default 10)"`
 }
 type getInput struct {
 	TraceID  string   `json:"trace_id" jsonschema:"Nonzero 32-digit hexadecimal trace ID"`
@@ -49,15 +52,13 @@ func limit(n *uint32) (uint32, error) {
 	if n == nil {
 		return 10, nil
 	}
-	if *n == 0 || *n > 100 {
-		return 0, errors.New("limit must be 1..100")
+	if *n == 0 {
+		return 0, errors.New("limit must be positive")
 	}
 	return *n, nil
 }
 
 func add[T any](s *mcp.Server, name, description string, run func(context.Context, T) (any, error)) {
-	// The SDK's inferred schema accepts null for Go slices and pointers.
-	// An omitted option may select a default, but an explicit null must fail.
 	schema, err := jsonschema.For[T](nil)
 	if err != nil {
 		panic(err) // Static tool definitions only.
@@ -66,10 +67,12 @@ func add[T any](s *mcp.Server, name, description string, run func(context.Contex
 		switch key {
 		case "limit", "max_bytes":
 			prop.Type, prop.Types = "integer", nil
-			prop.Minimum, prop.Maximum = new(1.0), new(100.0)
+			prop.Minimum = new(1.0)
 			if key == "max_bytes" {
 				prop.Maximum = new(1048576.0)
 			}
+		case "resource_attributes", "span_attributes":
+			prop.AdditionalProperties = &jsonschema.Schema{Types: []string{"string", "boolean", "number"}}
 		case "profile":
 			prop.Type, prop.Types = "string", nil
 			prop.Enum = []any{"compact", "summary", "errors"}
@@ -96,7 +99,18 @@ func add[T any](s *mcp.Server, name, description string, run func(context.Contex
 		}
 		var fields map[string]any
 		var in T
-		if jsonv2.Unmarshal(raw, &fields) != nil || fields == nil || resolved.Validate(fields) != nil || jsonv2.Unmarshal(raw, &in) != nil {
+		if jsonv2.Unmarshal(raw, &fields) != nil || fields == nil {
+			result.SetError(errors.New("expected an argument object for " + name))
+			return &result, nil
+		}
+		// Optional null arguments have the same meaning as omission. Keep null
+		// entries inside attribute maps so validation can reject missing values.
+		for key, val := range fields {
+			if val == nil && schema.Properties[key] != nil {
+				delete(fields, key)
+			}
+		}
+		if resolved.Validate(fields) != nil || jsonv2.Unmarshal(raw, &in) != nil {
 			result.SetError(errors.New("invalid arguments for " + name))
 			return &result, nil
 		}
@@ -117,8 +131,7 @@ func add[T any](s *mcp.Server, name, description string, run func(context.Contex
 	})
 }
 
-// Handler registers exactly four tools. Only non-browser clients on the
-// trusted network are supported. Any supplied Origin is forbidden.
+// Handler registers exactly four tools. Browser requests must originate on the same host.
 func Handler(service *read.Service) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "trace-explorer", Version: "v1"}, nil)
 	add(s, "trace_service_list", "Discover OpenTelemetry services.", func(ctx context.Context, in listInput) (any, error) {
@@ -126,7 +139,7 @@ func Handler(service *read.Service) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		r, err := service.ListServices(ctx, &pb.ListServicesRequest{Limit: n})
+		r, err := service.ListServices(ctx, &pb.ListServicesRequest{Limit: n, Offset: in.Offset})
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +150,7 @@ func Handler(service *read.Service) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		r, err := service.ListOperations(ctx, &pb.ListOperationsRequest{ServiceName: in.Service, Limit: n})
+		r, err := service.ListOperations(ctx, &pb.ListOperationsRequest{ServiceName: in.Service, Limit: n, Offset: in.Offset})
 		if err != nil {
 			return nil, err
 		}
@@ -146,7 +159,7 @@ func Handler(service *read.Service) http.Handler {
 	add(s, "trace_search", "Find candidates by service and UTC window. All span filters must match one span. Results may be incomplete.", func(ctx context.Context, in searchInput) (any, error) {
 		return search(ctx, service, in)
 	})
-	add(s, "trace_get", "Read compact, summary or errors. For safe details supply trace_id and span_ids alone.", func(ctx context.Context, in getInput) (any, error) {
+	add(s, "trace_get", "Read compact, summary or errors. For full span details supply trace_id and span_ids alone.", func(ctx context.Context, in getInput) (any, error) {
 		return get(ctx, service, in)
 	})
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: 64 << 10})
@@ -155,9 +168,12 @@ func Handler(service *read.Service) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if len(r.Header.Values("Origin")) != 0 {
-			http.Error(w, "forbidden origin", http.StatusForbidden)
-			return
+		if origins := r.Header.Values("Origin"); len(origins) > 0 {
+			origin, err := url.Parse(origins[0])
+			if err != nil || len(origins) != 1 || (origin.Scheme != "http" && origin.Scheme != "https") || !strings.EqualFold(origin.Host, r.Host) || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
 		}
 		transport.ServeHTTP(w, r)
 	})
@@ -170,7 +186,15 @@ func search(ctx context.Context, service *read.Service, in searchInput) (any, er
 	}
 	in.Limit = &n
 	in.From, in.To = in.From.UTC(), in.To.UTC()
-	req := &pb.SearchTracesRequest{ServiceName: in.Service, From: timestamppb.New(in.From), To: timestamppb.New(in.To), OperationName: in.Operation, ErrorsOnly: in.Errors, ResourceAttributes: in.Resource, SpanAttributes: in.Span, Limit: n}
+	req := &pb.SearchTracesRequest{ServiceName: in.Service, From: timestamppb.New(in.From), To: timestamppb.New(in.To), OperationName: in.Operation, ErrorsOnly: in.Errors, Limit: n}
+	req.ResourceAttributes, req.ResourceAttributeTypes, err = pb.AttributeFilters(in.Resource)
+	if err != nil {
+		return nil, err
+	}
+	req.SpanAttributes, req.SpanAttributeTypes, err = pb.AttributeFilters(in.Span)
+	if err != nil {
+		return nil, err
+	}
 	if in.MinDuration != "" {
 		d, err := time.ParseDuration(in.MinDuration)
 		if err != nil || d <= 0 {

@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/swarm-deploy/trace-explorer/internal/diagnostic"
-	"github.com/swarm-deploy/trace-explorer/internal/read"
-	"github.com/swarm-deploy/trace-explorer/pkg/compress"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	otlp "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -27,6 +25,7 @@ type traceView struct {
 type attribute struct {
 	Key    string `json:"key"`
 	Value  string `json:"value"`
+	Type   string `json:"type,omitempty"`
 	Filter bool   `json:"filter,omitempty"`
 }
 type scope struct {
@@ -71,7 +70,7 @@ func project(ctx context.Context, in *pb.GetTraceResponse) (*traceView, error) {
 			lib := ss.GetScope()
 			sid := len(view.Scopes)
 			view.Scopes = append(view.Scopes, scope{
-				Name: compress.SafeName(lib.GetName()), Version: compress.SafeName(lib.GetVersion()),
+				Name: lib.GetName(), Version: lib.GetVersion(),
 				Attributes: view.attrs(lib.GetAttributes(), lib.GetDroppedAttributesCount()),
 			})
 			for _, sp := range ss.GetSpans() {
@@ -83,10 +82,10 @@ func project(ctx context.Context, in *pb.GetTraceResponse) (*traceView, error) {
 					return nil, status.Error(codes.Unavailable, "invalid source trace")
 				}
 				seen[id] = true
-				row := span{ID: id, Parent: hex.EncodeToString(sp.ParentSpanId), Name: compress.SafeName(sp.Name),
+				row := span{ID: id, Parent: hex.EncodeToString(sp.ParentSpanId), Name: sp.Name,
 					Kind:      strings.TrimPrefix(sp.Kind.String(), "SPAN_KIND_"),
 					Status:    strings.TrimPrefix(sp.GetStatus().GetCode().String(), "STATUS_CODE_"),
-					Diagnosis: diagnostic.Diagnosis(sp.GetStatus().GetMessage()),
+					Diagnosis: sp.GetStatus().GetMessage(),
 					Start:     sp.StartTimeUnixNano, End: sp.EndTimeUnixNano, Resource: rid, Scope: sid,
 					Attributes: view.attrs(sp.Attributes, sp.DroppedAttributesCount),
 				}
@@ -99,35 +98,27 @@ func project(ctx context.Context, in *pb.GetTraceResponse) (*traceView, error) {
 }
 
 func (v *traceView) details(row *span, sp *otlp.Span) {
-	const maxItems = 64
-	if len(sp.Events) > maxItems || len(sp.Links) > maxItems || sp.DroppedEventsCount != 0 || sp.DroppedLinksCount != 0 {
+	if sp.DroppedEventsCount != 0 || sp.DroppedLinksCount != 0 {
 		v.PartialDetails = true
 	}
-	for _, ev := range sp.Events[:min(len(sp.Events), maxItems)] {
-		row.Events = append(row.Events, event{Name: compress.SafeName(ev.GetName()), Time: ev.GetTimeUnixNano(),
+	for _, ev := range sp.Events {
+		row.Events = append(row.Events, event{Name: ev.GetName(), Time: ev.GetTimeUnixNano(),
 			Attributes: v.attrs(ev.GetAttributes(), ev.GetDroppedAttributesCount())})
 	}
-	for _, ref := range sp.Links[:min(len(sp.Links), maxItems)] {
+	for _, ref := range sp.Links {
 		row.Links = append(row.Links, link{Trace: hex.EncodeToString(ref.GetTraceId()), Span: hex.EncodeToString(ref.GetSpanId()),
 			Attributes: v.attrs(ref.GetAttributes(), ref.GetDroppedAttributesCount())})
 	}
 }
 
 func (v *traceView) attrs(in []*common.KeyValue, dropped uint32) []attribute {
-	const maxAttrs = 128
-	if len(in) > maxAttrs || dropped != 0 {
+	if dropped != 0 {
 		v.PartialDetails = true
 	}
-	out := make([]attribute, 0, min(len(in), maxAttrs))
-	for _, kv := range in[:min(len(in), maxAttrs)] {
-		value, ok := diagnostic.AttributeValue(kv)
-		if !ok {
-			v.PartialDetails = true
-			continue
-		}
-		// Exact string filters must use the recorded value, never a diagnosis.
-		filter := kv.GetValue().GetStringValue() == value && read.CanFilterAttribute(kv.Key, value)
-		out = append(out, attribute{Key: kv.Key, Value: value, Filter: filter})
+	out := make([]attribute, 0, len(in))
+	for _, kv := range in {
+		value, kind := diagnostic.AttributeValue(kv)
+		out = append(out, attribute{Key: kv.GetKey(), Value: value, Type: kind, Filter: kind != "" && kv.GetKey() != ""})
 	}
 	return out
 }

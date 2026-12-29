@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/swarm-deploy/trace-explorer/internal/read"
 	pb "github.com/swarm-deploy/trace-explorer/pkg/grpc-api/traceexplorer/v1"
@@ -41,7 +42,12 @@ func routes(service *read.Service, assets fs.FS) http.Handler {
 	mux.Handle("GET /{$}", static)
 	mux.Handle("GET /assets/{file}", static)
 	mux.HandleFunc("GET /api/services", func(w http.ResponseWriter, r *http.Request) {
-		out, err := service.ListServices(r.Context(), &pb.ListServicesRequest{Limit: 100})
+		offset, err := pageOffset(r)
+		if err != nil {
+			http.Error(w, "Invalid offset", http.StatusBadRequest)
+			return
+		}
+		out, err := service.ListServices(r.Context(), &pb.ListServicesRequest{Limit: 100, Offset: offset})
 		if err != nil {
 			failure(w, err)
 			return
@@ -49,7 +55,12 @@ func routes(service *read.Service, assets fs.FS) http.Handler {
 		respond(w, out)
 	})
 	mux.HandleFunc("GET /api/operations", func(w http.ResponseWriter, r *http.Request) {
-		out, err := service.ListOperations(r.Context(), &pb.ListOperationsRequest{ServiceName: r.URL.Query().Get("service"), Limit: 100})
+		offset, err := pageOffset(r)
+		if err != nil {
+			http.Error(w, "Invalid offset", http.StatusBadRequest)
+			return
+		}
+		out, err := service.ListOperations(r.Context(), &pb.ListOperationsRequest{ServiceName: r.URL.Query().Get("service"), Limit: 100, Offset: offset})
 		if err != nil {
 			failure(w, err)
 			return
@@ -102,6 +113,15 @@ func routes(service *read.Service, assets fs.FS) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		sameOrigin.ServeHTTP(w, r)
 	})
+}
+
+func pageOffset(r *http.Request) (uint32, error) {
+	raw := r.URL.Query().Get("offset")
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	return uint32(n), err
 }
 
 func respond(w http.ResponseWriter, out any) {

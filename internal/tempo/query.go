@@ -14,8 +14,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Only allow unambiguous unquoted TraceQL keys. Scope is never supplied by a caller.
-var keyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*(\.[a-zA-Z_0-9]+)*$`)
+// Use bare identifiers where possible. Quote other attribute names as one TraceQL token.
+var keyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9-]*(\.[a-zA-Z_0-9-]+)*$`)
 
 func query(in *pb.SearchTracesRequest) (url.Values, error) {
 	// Both APIs use uint32 epoch seconds. Rounding outward would broaden the search.
@@ -33,14 +33,39 @@ func query(in *pb.SearchTracesRequest) (url.Values, error) {
 		terms = append(terms, "traceDuration >= "+strconv.FormatInt(d.AsDuration().Nanoseconds(), 10)+"ns")
 	}
 	for _, attrs := range []struct {
-		scope string
-		tags  map[string]string
-	}{{"resource.", in.ResourceAttributes}, {"span.", in.SpanAttributes}} {
+		scope       string
+		tags, types map[string]string
+	}{{"resource.", in.ResourceAttributes, in.ResourceAttributeTypes}, {"span.", in.SpanAttributes, in.SpanAttributeTypes}} {
 		for _, k := range slices.Sorted(maps.Keys(attrs.tags)) {
+			key := k
 			if !keyPattern.MatchString(k) {
-				return nil, status.Error(codes.Unimplemented, "unsupported TraceQL attribute key")
+				key = strconv.Quote(k)
 			}
-			terms = append(terms, attrs.scope+k+" = "+strconv.Quote(attrs.tags[k]))
+			value := attrs.tags[k]
+			switch attrs.types[k] {
+			case "bool":
+				if value != "true" && value != "false" {
+					return nil, status.Error(codes.InvalidArgument, "invalid boolean filter")
+				}
+			case "int":
+				n, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					return nil, status.Error(codes.InvalidArgument, "invalid integer filter")
+				}
+				value = strconv.FormatInt(n, 10)
+			case "double":
+				n, err := strconv.ParseFloat(value, 64)
+				if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+					return nil, status.Error(codes.InvalidArgument, "invalid numeric filter")
+				}
+				value = strconv.FormatFloat(n, 'f', -1, 64)
+				if !strings.Contains(value, ".") {
+					value += ".0"
+				}
+			default:
+				value = strconv.Quote(value)
+			}
+			terms = append(terms, attrs.scope+key+" = "+value)
 		}
 	}
 	return url.Values{

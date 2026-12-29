@@ -35,26 +35,24 @@ and `omitted_spans` to obtain `source_spans`. `group_rows` counts aggregates.
 Failed spans take priority, then diagnostic signals, ancestors, slow spans
 and secondary branches. A large row can be skipped so smaller rows still fit.
 
-Rows with attributes, errors, slow spans or groups carry original span IDs. Numeric references
-belong to one result only. Keep the corresponding ID map when using gRPC
-or Go. Parent links reflect the recording, including cycles. A missing
-parent retains its original ID.
+Every row includes the original `span_id` in its details. Groups identify
+the first member. Numeric references belong to one result only. Parent links
+reflect the recording, including cycles. A missing parent retains its original ID.
 
-[Span details](mcp.md#from-a-service-to-a-span) use up to 16 original IDs.
-They include up to eight events and eight links per span. If the combined
-details exceed 1 MiB, request fewer spans at a time.
+Compressed rows preview up to eight events and eight links, prioritizing
+exceptions. Check `omitted_events` and `omitted_links`. Request
+[span details](mcp.md#from-a-service-to-a-span) with up to 16 original IDs
+for the recorded events and valid links in source order, resource, scope,
+span kind, flags, trace state and dropped counts. If the combined details
+exceed 1 MiB, request fewer spans at a time.
 
 ## Attribute values
 
-Compressed rows and span details include string, numeric and boolean
-attributes on spans, events and links by default. Application-specific
-keys work without registration. The profile and byte budget still
-determine which rows fit.
-
-The browser and compressed views omit nested and binary values, recognizable
-credentials, headers, SQL statements, full URLs and model payloads.
-Error and exception messages can yield a short diagnosis. These checks
-cannot detect every secret. Remove private data before exporting telemetry.
+The UI, compressed views and span details preserve recorded names, status
+messages and attribute values, including SQL, headers, URLs, exception text
+and model payloads. Nested values use OTLP JSON and bytes use base64.
+These values may contain credentials or personal data. MCP clients and
+assistants can send them to a model and store them in conversation history.
 
 ## Compress OTLP directly in Go
 

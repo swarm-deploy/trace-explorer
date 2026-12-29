@@ -28,7 +28,7 @@ docker compose run --rm seed
 
 ## Understand search results
 
-Search requires a service and a UTC interval of at most 24 hours. Use
+Search requires a service and an increasing UTC interval. Use
 whole seconds, for example `2026-01-02T03:04:05Z`. The start is inclusive
 and the end exclusive. Results are candidates and may arrive in any order.
 A new trace can be readable by ID before it appears in search.
@@ -42,7 +42,7 @@ also be absent.
 | Filter | Jaeger Query v3 | Tempo and VictoriaTraces |
 | --- | --- | --- |
 | Operation and error status | Exact operation and OpenTelemetry ERROR | Same |
-| Resource and span attributes | Exact scalar values as strings. Conflicting values for the same key across scopes are unsupported. | Scoped string equality. Numeric attributes match only when stored as strings. |
+| Resource and span attributes | Exact scalar values. Type hints are checked on returned spans. Conflicting values for the same key across scopes are unsupported. | Scoped equality with string, numeric or boolean literals. |
 | Minimum duration of the entire trace | Unsupported. Jaeger filters span duration. | Supported via `traceDuration`. Summaries show millisecond precision. |
 | Time bounds | UTC timestamps | Whole Unix seconds from 1 through 4294967295 |
 
@@ -52,10 +52,9 @@ contain fewer matches than requested even if more exist.
 
 For [Tempo](https://grafana.com/docs/tempo/latest/api_docs/) and
 [VictoriaTraces](https://docs.victoriametrics.com/victoriatraces/querying/),
-use attribute keys matching `[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_0-9]+)*`.
-Operation discovery accepts service names containing ASCII letters, digits,
-dots, underscores, colons, slashes and hyphens. Discovery uses the backend's
-default time range.
+use the recorded attribute keys, including hyphens. Trace Explorer quotes
+keys that require it in TraceQL. The backend controls the discovery time
+range, supported syntax, retention and maximum query interval.
 
 ## Missing or incomplete results
 
