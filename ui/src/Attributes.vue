@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AppCopyButton, AppTable } from '@swarm-deploy/uikit'
+import { AppButton, AppCopyButton, AppTable, AppTableEmpty } from '@swarm-deploy/uikit'
 import { ChevronRight, ListFilter } from '@lucide/vue'
 import type { Attribute } from './api'
 import { groups } from './semconv'
@@ -24,23 +24,31 @@ const sections = computed(() => groups(props.attrs, !!props.resource, props.quer
       {{ section.title }}
       <span class="hint group-hint">{{ section.summary || section.rows.length }}</span>
     </summary>
-    <AppTable compact fixed summary :label="section.title" :table-class="keys ? 'fields original' : 'fields'">
+    <AppTable compact summary fixed :label="section.title">
+      <template #colgroup>
+        <colgroup><col :class="{ 'key-column': keys }" /><col /></colgroup>
+      </template>
       <tr v-for="(attr, j) in section.rows" :key="j">
-        <th scope="row" :title="attr.key">{{ keys ? attr.key : attr.label }}</th>
+        <th scope="row" :title="attr.key">
+          <code v-if="keys || attr.label === attr.key"><template v-for="(part, n) in attr.key.split('.')" :key="n">
+            <template v-if="n">.<wbr></template>{{ part }}
+          </template></code>
+          <template v-else>{{ attr.label }}</template>
+        </th>
         <td>
-          <div class="bar field-value">
+          <div class="field-value">
             <span :class="{ muted: attr.value === '[redacted]' }">{{ attr.value === '[redacted]' ? 'Скрыто' : attr.value }}</span>
-            <template v-if="attr.value !== '[redacted]'">
+            <span v-if="attr.value !== '[redacted]'" class="field-actions">
               <AppCopyButton :value="attr.value" :label="'Скопировать ' + attr.key" copied-label="Скопировано" />
-              <button v-if="filterable && attr.filter" class="text-button find" type="button"
+              <AppButton v-if="filterable && attr.filter" compact icon-only variant="ghost"
                 :aria-label="'Найти трейсы по ' + attr.key" title="Найти трейсы с этим значением" @click="$emit('filter', attr)">
                 <ListFilter :size="15" />
-              </button>
-            </template>
+              </AppButton>
+            </span>
           </div>
         </td>
       </tr>
     </AppTable>
   </details>
-  <p v-if="!sections.length" class="empty">{{ query ? 'Совпадений нет' : 'Нет доступных атрибутов' }}</p>
+  <AppTableEmpty v-if="!sections.length" :message="query ? 'Совпадений нет' : 'Нет доступных атрибутов'" />
 </template>

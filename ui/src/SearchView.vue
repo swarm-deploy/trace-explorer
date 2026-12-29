@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
-  AppButton, AppCopyButton, AppFilterPanel, AppNotice, AppPanel, AppSearch, AppSelect,
+  AppButton, AppCopyButton, AppFilterPanel, AppNotice, AppSearch, AppSelect,
   AppTable, AppTableEmpty,
 } from '@swarm-deploy/uikit'
 import { ArrowRight, Search, X } from '@lucide/vue'
@@ -108,6 +108,7 @@ async function run() {
 function open(id: string) {
   location.hash = '/' + id.trim()
 }
+const shortId = (id: string) => id.slice(0, 8) + '…' + id.slice(-6)
 const date = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'medium' })
 void discover()
 </script>
@@ -149,32 +150,35 @@ void discover()
     {{ discoveryError || (partial ? 'Список сервисов неполный.' : '') }} {{ operationNote }}
   </p>
   <AppNotice v-if="error" role="alert">{{ error }}</AppNotice>
-  <p v-else-if="busy" role="status">Поиск трейсов…</p>
+  <AppTableEmpty v-else-if="busy" role="status" message="Поиск трейсов…" />
   <template v-else-if="result">
     <p class="muted applied" role="status">{{ applied }} · Найдено {{ result.traces.length }}</p>
     <p v-if="result.completeness === 'PARTIAL'" role="status" class="warning">Источник вернул часть результатов. Сузьте период или фильтры.</p>
-    <AppPanel class="surface">
-      <AppTable compact fixed label="Результаты поиска" table-class="results">
-        <template #head>
-          <tr><th>Корневая операция</th><th class="when">Начало</th><th>Длительность</th><th class="trace-id">Trace ID</th></tr>
-        </template>
-        <tr v-if="!result.traces.length"><td colspan="4"><AppTableEmpty>Трейсы не найдены</AppTableEmpty></td></tr>
-        <tr v-for="row in result.traces" :key="row.traceId" class="candidate" @click="open(row.traceId)">
-          <td>
-            <a :href="'#/' + row.traceId" @click.stop>{{ row.rootOperation || row.traceId }}</a>
-            <div class="muted">{{ row.rootService || 'Корневой сервис неизвестен' }}</div>
-            <code class="mobile-id">{{ row.traceId.slice(0, 8) }}…{{ row.traceId.slice(-6) }}</code>
-            <span class="mobile-date">{{ row.startTime ? date.format(new Date(row.startTime)) : '—' }}</span>
-          </td>
-          <td class="when">{{ row.startTime ? date.format(new Date(row.startTime)) : '—' }}</td>
-          <td>{{ row.duration ? duration(Number(row.duration.slice(0, -1)) * 1e9) : '—' }}</td>
-          <td class="trace-id"><div class="bar">
-            <code>{{ row.traceId.slice(0, 8) }}…{{ row.traceId.slice(-6) }}</code>
-            <span @click.stop><AppCopyButton :value="row.traceId" label="Скопировать Trace ID" copied-label="Скопировано" /></span>
-          </div></td>
-        </tr>
-      </AppTable>
-    </AppPanel>
+    <AppTableEmpty v-if="!result.traces.length" message="Трейсы не найдены" />
+    <AppTable v-else compact fixed label="Результаты поиска" table-class="results">
+      <template #head>
+        <tr><th>Корневая операция</th><th class="when">Начало</th><th>Длительность</th><th class="trace-id">Trace ID</th></tr>
+      </template>
+      <tr v-for="row in result.traces" :key="row.traceId" class="clickable">
+        <td>
+          <a class="row-link" :href="'#/' + row.traceId">{{ row.rootOperation || row.traceId }}</a>
+          <div class="muted">{{ row.rootService || 'Корневой сервис неизвестен' }}</div>
+          <time v-if="row.startTime" class="mobile-date muted" :datetime="row.startTime">{{ date.format(new Date(row.startTime)) }}</time>
+          <div class="mobile-id">
+            <code :title="row.traceId">{{ shortId(row.traceId) }}</code>
+            <AppCopyButton :value="row.traceId" label="Скопировать Trace ID" copied-label="Скопировано" />
+          </div>
+        </td>
+        <td class="when"><time v-if="row.startTime" :datetime="row.startTime">{{ date.format(new Date(row.startTime)) }}</time><template v-else>—</template></td>
+        <td>{{ row.duration ? duration(Number(row.duration.slice(0, -1)) * 1e9) : '—' }}</td>
+        <td class="trace-id">
+          <div class="bar">
+            <code :title="row.traceId">{{ shortId(row.traceId) }}</code>
+            <AppCopyButton :value="row.traceId" label="Скопировать Trace ID" copied-label="Скопировано" />
+          </div>
+        </td>
+      </tr>
+    </AppTable>
   </template>
   <p class="muted" v-else>Введите имя сервиса или откройте трейс по ID.</p>
 </template>

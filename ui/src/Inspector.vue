@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AppButton, AppCopyButton, AppSearch, AppStatusBadge, AppTabList } from '@swarm-deploy/uikit'
+import { AppButton, AppCopyButton, AppSearch, AppStatusBadge, AppTable, AppTabList } from '@swarm-deploy/uikit'
 import { Braces, ChevronRight, CircleAlert, Search, Timer } from '@lucide/vue'
 import Attributes from './Attributes.vue'
 import { duration, offset, type Row } from './timeline'
@@ -21,8 +21,8 @@ const scope = computed(() => props.trace.scopes[props.row.scope])
 const exception = computed(() => props.row.events?.find(e => e.name === 'exception' || e.attributes.some(a => a.key === 'exception.type')))
 const tabs = computed(() => {
   const values = [{ value: 'span', label: 'Спан' }, { value: 'resource', label: 'Ресурс' }]
-  if (props.row.events?.length) values.push({ value: 'events', label: 'События ' + props.row.events.length })
-  if (props.row.links?.length) values.push({ value: 'links', label: 'Связи ' + props.row.links.length })
+  if (props.row.events?.length) values.push({ value: 'events', label: 'События' })
+  if (props.row.links?.length) values.push({ value: 'links', label: 'Связи' })
   return values.map(item => ({ ...item, id: 'tab-' + item.value, panelId: 'span-data' }))
 })
 watch(() => props.row, () => {
@@ -45,22 +45,29 @@ function filter(attr: Attribute) {
     <div class="bar subline">
       <span>{{ row.service || 'Сервис неизвестен' }}</span>
       <span>{{ row.kind }}</span><span>+{{ duration(row.offset) }}</span>
-      <span><Timer :size="13" /> {{ duration(row.elapsed) }}</span>
-      <AppCopyButton :value="permalink" label="Скопировать ссылку на спан" copied-label="Ссылка скопирована" />
+      <span class="bar timing">
+        <span><Timer :size="13" /> {{ duration(row.elapsed) }}</span>
+        <AppCopyButton :value="permalink" label="Скопировать ссылку на спан" copied-label="Ссылка скопирована" />
+      </span>
     </div>
   </header>
-  <AppTabList v-model="tab" :tabs="tabs" label="Детали спана" density="compact">
-    <template #tab="{ tab: item }">{{ item.label }}</template>
-  </AppTabList>
+  <div class="inspect-nav">
+    <AppTabList v-model="tab" :tabs="tabs" label="Детали спана" density="compact">
+      <template #tab="{ tab: item }">
+        {{ item.label }}
+        <span v-if="item.value === 'events'" class="tab-count">{{ row.events?.length }}</span>
+        <span v-if="item.value === 'links'" class="tab-count">{{ row.links?.length }}</span>
+      </template>
+    </AppTabList>
+    <AppButton class="key-toggle" compact variant="secondary" :aria-pressed="keys" @click="keys = !keys">
+      <Braces :size="15" /> Ключи
+    </AppButton>
+  </div>
   <div id="span-data" role="tabpanel" :aria-labelledby="'tab-' + tab">
-    <div class="bar inspect-tools">
-      <AppSearch v-if="tab === 'span' || tab === 'resource'" v-model="query" label="Поиск атрибутов" placeholder="Ключ или значение">
-        <template #icon><Search :size="15" /></template>
-      </AppSearch>
-      <AppButton compact variant="secondary" :aria-pressed="keys" @click="keys = !keys">
-        <Braces :size="15" /> Ключи
-      </AppButton>
-    </div>
+    <AppSearch v-if="tab === 'span' || tab === 'resource'" v-model="query" class="attribute-search"
+      label="Поиск атрибутов" placeholder="Ключ или значение">
+      <template #icon><Search :size="15" /></template>
+    </AppSearch>
     <template v-if="tab === 'span'">
       <div v-if="row.status === 'ERROR' || row.problem" class="evidence" :class="{ failed: row.status === 'ERROR' }">
         <CircleAlert :size="17" />
@@ -79,13 +86,21 @@ function filter(attr: Attribute) {
       <Attributes :attrs="row.attributes" :keys="keys" :query="query" :filterable="!!row.service" @filter="filter" />
       <details class="section">
         <summary><ChevronRight class="caret" :size="15" /> Span ID <code class="hint">{{ row.id }}</code></summary>
-        <div class="meta">
-          <div class="bar"><code>{{ row.id }}</code><AppCopyButton :value="row.id" label="Скопировать Span ID" copied-label="Скопировано" /></div>
-          <button v-if="parent" class="text-button" @click="$emit('select', parent)">Родитель · {{ parent.name }} ({{ parent.id }})</button>
-          <span v-else-if="row.parent">Родитель {{ row.parent }} отсутствует</span>
-          <div>Начало · {{ row.start }} нс Unix</div>
-          <div>Конец · {{ row.end }} нс Unix</div>
-        </div>
+        <AppTable compact summary fixed label="Идентификаторы и время спана">
+          <tr>
+            <th scope="row">Span ID</th>
+            <td><span class="field-value"><code>{{ row.id }}</code><AppCopyButton :value="row.id" label="Скопировать Span ID" copied-label="Скопировано" /></span></td>
+          </tr>
+          <tr v-if="row.parent">
+            <th scope="row">Родитель</th>
+            <td>
+              <button v-if="parent" class="text-button" @click="$emit('select', parent)">{{ parent.name }} ({{ parent.id }})</button>
+              <span v-else>{{ row.parent }} отсутствует</span>
+            </td>
+          </tr>
+          <tr><th scope="row">Начало</th><td>{{ row.start }} нс Unix</td></tr>
+          <tr><th scope="row">Конец</th><td>{{ row.end }} нс Unix</td></tr>
+        </AppTable>
       </details>
     </template>
     <template v-else-if="tab === 'resource'">

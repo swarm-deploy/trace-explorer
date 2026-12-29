@@ -9,8 +9,9 @@ No assistant or MCP connection is required.
 ## Find a request
 
 Paste a 32-digit hexadecimal **Trace ID** and choose **Открыть** to go
-straight to a trace. If you have no ID, use **Фильтры** to choose a
-service and a time window from 15 minutes to 24 hours. You can type a name
+straight to a trace. If you have no ID, choose a service and a time
+window from 15 minutes to 24 hours. All search filters are visible
+on the main page, including on mobile. You can type a name
 if discovery is incomplete. Add an exact operation or select **Только ERROR**,
 then choose **Найти**.
 
@@ -31,8 +32,8 @@ different status. A highlighted span is a starting point for investigation.
 - **Спан** groups fields by operation, including HTTP, database, RPC,
   messaging, GenAI and tool calls. **Ресурс** describes the emitting service,
   its runtime and host. Instrumentation scope is shown separately.
-- **Ключи** switches the labels to the original recorded keys within each
-  group. Search by label, key or displayed value. Unmapped fields appear
+- Select **Ключи** to the right of the tabs to show the original keys
+  within each group. Search by label, key or displayed value. Unmapped fields appear
   under **Прочие атрибуты**. Legacy and current keys remain distinct.
 - **События** and **Связи** appear when data is present. Follow a link to
   the referenced trace and span. The copy button beside the span timing

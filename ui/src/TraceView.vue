@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { AppButton, AppPanel, AppPagination, AppStatusBadge, AppTabList } from '@swarm-deploy/uikit'
+import { AppButton, AppPanel, AppPagination, AppStatusBadge, AppTable, AppTabList } from '@swarm-deploy/uikit'
 import { ArrowLeft, ChevronLeft, ChevronRight } from '@lucide/vue'
 import type { Trace, Filter } from './api'
 import { duration, timeline, type Row } from './timeline'
@@ -36,7 +36,7 @@ function revealSelection() {
   const active = el?.querySelector<HTMLElement>('[aria-pressed="true"]')
   if (!el || !active || !el.clientHeight) return
   const y = active.getBoundingClientRect().top - el.getBoundingClientRect().top
-  if (y < (el.firstElementChild?.clientHeight ?? 0) || y + active.clientHeight > el.clientHeight) {
+  if (y < (el.querySelector('thead')?.clientHeight ?? 0) || y + active.clientHeight > el.clientHeight) {
     el.scrollTop += y - el.clientHeight / 2
   }
 }
@@ -68,37 +68,50 @@ const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '
   <p v-if="trace.partialDetails" class="warning">Часть атрибутов, событий или связей скрыта либо пропущена.</p>
   <p v-if="!chosen" role="alert" class="warning">Запрошенный спан {{ spanId }} отсутствует. Показан другой спан.</p>
   <div class="trace-grid" :class="{ 'show-tree': showTree }">
-    <AppPanel class="surface waterfall">
+    <AppPanel class="waterfall">
       <AppTabList :model-value="mode" :tabs="tabs" label="Вид трейса" density="compact" @update:model-value="changeMode">
         <template #tab="{ tab }">{{ tab.label }}</template>
       </AppTabList>
       <div id="rows" ref="list" role="tabpanel" :aria-labelledby="mode">
-        <div class="lane scale">
-          <span>Операция</span>
-          <span class="axis"><span>0</span><span>{{ duration(model.length) }}</span></span>
-          <span>Время</span>
-        </div>
-        <button v-for="r in rows.slice(page * size, (page + 1) * size)" :key="r.id" type="button"
-          class="lane span-row" :aria-pressed="r.id === current.id" :style="{ '--color': colors.get(r.service) }" @click="select(r)">
-          <span class="operation" :style="{ paddingLeft: Math.min(r.depth, 6) * 10 + 'px' }">
-            <span class="op-title" :class="{ nested: r.depth }">{{ r.name || r.id }}</span>
-            <span class="subline bar">
-              <span class="svc">{{ r.service || 'Без сервиса' }}</span>
-              <span v-if="r.status === 'ERROR'" class="failed">ERROR</span>
-              <span v-else-if="r.problem" class="warning">{{ r.problem }}</span>
-              <span v-if="r.missingParent" class="warning">Нет родителя</span>
-              <span v-if="r.cycle" class="warning">Цикл</span>
-            </span>
-          </span>
-          <span class="track"><span :style="{ left: percent(r.offset), width: percent(r.elapsed) }"></span></span>
-          <span>{{ duration(r.elapsed) }}</span>
-        </button>
+        <AppTable compact fixed label="Спаны трейса" table-class="span-table">
+          <template #colgroup>
+            <colgroup><col class="operation-column" /><col /><col class="duration-column" /></colgroup>
+          </template>
+          <template #head>
+            <tr>
+              <th>Операция</th>
+              <th><span class="axis"><span>0</span><span>{{ duration(model.length) }}</span></span></th>
+              <th>Время</th>
+            </tr>
+          </template>
+          <tr v-for="r in rows.slice(page * size, (page + 1) * size)" :key="r.id"
+            class="clickable" :class="{ selected: r.id === current.id }" :style="{ '--color': colors.get(r.service) }">
+            <td>
+              <button type="button" class="row-link span-row" :aria-pressed="r.id === current.id" @click="select(r)">
+                <span class="operation" :style="{ paddingLeft: Math.min(r.depth, 6) * 10 + 'px' }">
+                  <span class="op-title" :class="{ nested: r.depth }">{{ r.name || r.id }}</span>
+                  <span class="subline bar">
+                    <span class="svc">{{ r.service || 'Без сервиса' }}</span>
+                    <AppStatusBadge v-if="r.status === 'ERROR'" compact filled variant="error">ERROR</AppStatusBadge>
+                    <span v-else-if="r.problem" class="warning">{{ r.problem }}</span>
+                    <span v-if="r.missingParent" class="warning">Нет родителя</span>
+                    <span v-if="r.cycle" class="warning">Цикл</span>
+                  </span>
+                </span>
+              </button>
+            </td>
+            <td class="timeline">
+              <span class="track"><span :style="{ left: percent(r.offset), width: percent(r.elapsed) }"></span></span>
+            </td>
+            <td>{{ duration(r.elapsed) }}</td>
+          </tr>
+        </AppTable>
         <AppPagination v-if="rows.length > size" label="Страницы спанов" previous-label="Назад" next-label="Далее"
           :page-label="(page + 1) + ' / ' + Math.ceil(rows.length / size)" :has-next="(page + 1) * size < rows.length"
           :has-previous="page > 0" @previous="page--" @next="page++" />
       </div>
     </AppPanel>
-    <AppPanel class="surface inspector">
+    <AppPanel class="inspector">
       <div class="mobile-nav bar">
         <AppButton variant="ghost" compact @click="showTree = true"><ArrowLeft :size="15" />Спаны</AppButton>
         <AppButton variant="ghost" icon-only aria-label="Предыдущий спан" :disabled="index <= 0" @click="select(rows[index - 1])"><ChevronLeft :size="16" /></AppButton>
