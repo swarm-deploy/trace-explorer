@@ -20,18 +20,22 @@ also clears the operation. If the list is incomplete or unavailable, use
 **Только ERROR**, then choose **Найти**.
 
 The first search uses the first discovered service and the last hour.
-The list shows up to 100 candidates. The displayed operation belongs to the
-root, which can differ from the service that matched. If a new trace is
-missing, retry after indexing or open it by ID. See [search behavior and
-backend limits](backends.md#understand-search-results).
+The list shows up to 100 candidates. Select a root operation to open the
+full trace waterfall with no span selected. The root service can differ
+from the service that matched. If a new trace is missing, retry after
+indexing or open it by ID. See [search behavior and backend limits](backends.md#understand-search-results).
 
 ## Inspect a span
 
-Select a row in the waterfall. On a narrow screen, **Спаны** returns to the
-tree. **Диагностика** keeps spans with error evidence and their recorded
+Select a row to inspect that span. On a narrow screen, its details fill
+the view. Choose **Спаны** to return to the full-width waterfall.
+A direct span link opens its details immediately. If the span is missing,
+the waterfall stays visible with a warning.
+
+**Диагностика** keeps spans with error evidence and their recorded
 ancestors. The counter includes only explicit OpenTelemetry ERROR statuses.
 An HTTP 500, RPC failure or exception can appear as evidence even with a
-different status. A highlighted span is a starting point for investigation.
+different status.
 
 - **Спан** groups fields by operation, including HTTP, database, RPC,
   messaging, GenAI and tool calls. **Ресурс** describes the emitting service,

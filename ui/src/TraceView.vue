@@ -14,23 +14,19 @@ const tabs = [
   { value: 'all', label: 'Все спаны · ' + model.ordered.length, id: 'all', panelId: 'rows' },
   { value: 'path', label: 'Диагностика', disabled: !model.path.size, id: 'path', panelId: 'rows' },
 ]
-const showTree = ref(false)
 const rows = computed(() => mode.value === 'all' ? model.ordered : model.ordered.filter(r => model.path.has(r.id)))
-const chosen = computed(() => props.spanId ? model.byId.get(props.spanId) : model.initial)
-const current = computed(() => chosen.value ?? model.initial)
-const index = computed(() => rows.value.findIndex(row => row.id === current.value.id))
+const selected = computed(() => model.selection(props.spanId))
+const index = computed(() => selected.value ? rows.value.indexOf(selected.value.row) : -1)
 const page = ref(0)
 const list = ref<HTMLElement>()
 const size = 200
 const colors = new Map([...new Set(model.ordered.map(r => r.service))].map((s, i) => [s, 'var(--service-' + i % 6 + ')']))
-const permalink = computed(() => location.href.split('#')[0] + '#/' + props.id + '/' + current.value.id)
-const failedChild = computed(() => model.children.get(current.value.id)?.find(r => r.status === 'ERROR' && !r.cycle))
+const permalink = computed(() => location.href.split('#')[0] + '#/' + props.id + '/' + props.spanId)
 
-watch(current, row => {
-  if (mode.value === 'path' && !model.path.has(row.id)) mode.value = 'all'
-  showTree.value = false
+watch(selected, span => {
+  if (span && mode.value === 'path' && !model.path.has(span.row.id)) mode.value = 'all'
 })
-watch(index, n => { page.value = Math.max(0, Math.floor(n / size)) }, { immediate: true })
+watch(index, n => { if (n >= 0) page.value = Math.floor(n / size) }, { immediate: true })
 function revealSelection() {
   const el = list.value
   const active = el?.querySelector<HTMLElement>('[aria-pressed="true"]')
@@ -41,16 +37,15 @@ function revealSelection() {
   }
 }
 onMounted(revealSelection)
-watch([current, mode, showTree], revealSelection, { flush: 'post' })
+watch([selected, mode], revealSelection, { flush: 'post' })
 watch(page, () => { if (list.value) list.value.scrollTop = 0 })
-function select(row: Row) {
-  location.hash = '/' + props.id + '/' + row.id
-  showTree.value = false
+function select(row?: Row) {
+  location.hash = '/' + props.id + (row ? '/' + row.id : '')
 }
 function changeMode(value: string) {
   mode.value = value
   page.value = Math.max(0, Math.floor(index.value / size))
-  if (index.value < 0) select(model.initial)
+  if (selected.value && index.value < 0) select()
 }
 const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '0%'
 </script>
@@ -66,8 +61,8 @@ const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '
   </div>
   <p v-if="trace.completeness === 'PARTIAL'" role="status" class="warning">Источник вернул часть трейса.</p>
   <p v-if="trace.partialDetails" class="warning">Часть атрибутов, событий или связей скрыта либо пропущена.</p>
-  <p v-if="!chosen" role="alert" class="warning">Запрошенный спан {{ spanId }} отсутствует. Показан другой спан.</p>
-  <div class="trace-grid" :class="{ 'show-tree': showTree }">
+  <p v-if="spanId && !selected" role="alert" class="warning">Запрошенный спан {{ spanId }} отсутствует в трейсе.</p>
+  <div class="trace-grid" :class="{ 'has-span': selected }">
     <AppPanel class="waterfall">
       <AppTabList :model-value="mode" :tabs="tabs" label="Вид трейса" density="compact" @update:model-value="changeMode">
         <template #tab="{ tab }">{{ tab.label }}</template>
@@ -85,9 +80,9 @@ const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '
             </tr>
           </template>
           <tr v-for="r in rows.slice(page * size, (page + 1) * size)" :key="r.id"
-            class="clickable" :class="{ selected: r.id === current.id }" :style="{ '--color': colors.get(r.service) }">
+            class="clickable" :class="{ selected: r === selected?.row }" :style="{ '--color': colors.get(r.service) }">
             <td>
-              <button type="button" class="row-link span-row" :aria-pressed="r.id === current.id" @click="select(r)">
+              <button type="button" class="row-link span-row" :aria-pressed="r === selected?.row" @click="select(r)">
                 <span class="operation" :style="{ paddingLeft: Math.min(r.depth, 6) * 10 + 'px' }">
                   <span class="op-title" :class="{ nested: r.depth }">{{ r.name || r.id }}</span>
                   <span class="subline bar">
@@ -111,14 +106,14 @@ const percent = (n: number) => model.length ? (100 * n / model.length) + '%' : '
           :has-previous="page > 0" @previous="page--" @next="page++" />
       </div>
     </AppPanel>
-    <AppPanel class="inspector">
-      <div class="mobile-nav bar">
-        <AppButton variant="ghost" compact @click="showTree = true"><ArrowLeft :size="15" />Спаны</AppButton>
+    <AppPanel v-if="selected" class="inspector">
+      <div class="span-nav bar">
+        <AppButton variant="ghost" compact @click="select()"><ArrowLeft :size="15" />Спаны</AppButton>
         <AppButton variant="ghost" icon-only aria-label="Предыдущий спан" :disabled="index <= 0" @click="select(rows[index - 1])"><ChevronLeft :size="16" /></AppButton>
         <span>{{ index + 1 }} / {{ rows.length }}</span>
         <AppButton variant="ghost" icon-only aria-label="Следующий спан" :disabled="index + 1 >= rows.length" @click="select(rows[index + 1])"><ChevronRight :size="16" /></AppButton>
       </div>
-      <Inspector :trace="trace" :row="current" :parent="model.byId.get(current.parent)" :failed-child="failedChild"
+      <Inspector :trace="trace" v-bind="selected"
         :permalink="permalink" @filter="$emit('filter', $event)" @select="select" />
     </AppPanel>
   </div>

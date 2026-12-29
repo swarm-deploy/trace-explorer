@@ -97,9 +97,14 @@ export function timeline(trace: Trace) {
     } while (p !== start)
     visit(start)
   }
-  const failures = ordered.filter(row => row.status === 'ERROR')
-  const initial = failures.find(row => row.diagnosis || row.events?.some(e => e.name === 'exception')) ??
-    failures.at(-1) ?? ordered.find(row => row.problem) ?? ordered[0]
-  return { ordered, byId, path, length, initial, errors: failures.length, children,
+  function selection(spanId?: string) {
+    const row = spanId ? byId.get(spanId) : undefined
+    if (!row) return
+    return {
+      row, parent: byId.get(row.parent),
+      failedChild: children.get(row.id)?.find(child => child.status === 'ERROR' && !child.cycle),
+    }
+  }
+  return { ordered, path, length, selection, errors: ordered.filter(row => row.status === 'ERROR').length,
     root: roots.find(row => !row.parent), services: new Set(services.filter(Boolean)).size }
 }

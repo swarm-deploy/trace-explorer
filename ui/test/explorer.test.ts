@@ -19,12 +19,22 @@ function fixture(spans: Span[]): Trace {
 test('rebuilds the parent path in shuffled input and preserves nanosecond offsets', () => {
   const failed = { ...span('db', 'child', 3), status: 'ERROR', diagnosis: 'constraint' }
   const model = timeline(fixture([failed, span('sibling', 'root', 4), span('root'), span('child', 'root', 1)]))
-  assert.equal(model.initial.id, 'db')
   assert.deepEqual(model.ordered.map(r => [r.id, r.depth]), [['root', 0], ['child', 1], ['db', 2], ['sibling', 1]])
   assert.deepEqual(model.ordered.filter(r => model.path.has(r.id)).map(r => r.id), ['root', 'child', 'db'])
-  assert.equal(model.initial.offset, 3)
+  assert.equal(model.selection('db')?.row.offset, 3)
   assert.equal(model.length, 11)
   assert.equal(offset(start, failed.start), '+3 нс')
+})
+
+test('opens the whole trace until a recorded span is requested', () => {
+  const root = span('root')
+  const failed = { ...span('db', 'root', 1), status: 'ERROR', diagnosis: 'constraint' }
+  const model = timeline(fixture([root, failed]))
+  assert.equal(timeline(fixture([root])).selection(), undefined)
+  assert.equal(model.selection(), undefined)
+  assert.equal(model.selection('missing'), undefined)
+  assert.equal(model.selection('root')?.failedChild?.id, 'db')
+  assert.equal(model.selection('db')?.parent?.id, 'root')
 })
 
 test('protocol evidence does not inflate the explicit OTel error count', () => {
@@ -41,7 +51,7 @@ test('keeps orphans and cycles visible without assuming a root', () => {
   const model = timeline(fixture([span('leaf', 'b'), span('b', 'c'), span('c', 'b'), span('d', 'missing')]))
   assert.equal(model.root, undefined)
   assert.equal(model.ordered.length, 4)
-  assert.equal(model.byId.get('d')?.missingParent, true)
+  assert.equal(model.selection('d')?.row.missingParent, true)
   assert.deepEqual(model.ordered.filter(r => r.cycle).map(r => r.id).sort(), ['b', 'c'])
 })
 
